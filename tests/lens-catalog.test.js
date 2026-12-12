@@ -24,6 +24,14 @@ for(const [id,count,selector]of [['evo',33,'#DropDownIOLModel'],['evo-toric',29,
   assert.equal(result.options.find(option=>option.value==='Tecnis').kind,'family');assert.equal(result.selected.kind,'geometry');
 });
 
+test('legacy reader keeps the shared EVO MA60MA group at family precision',t=>{
+  const f=fixture(t,'evo');
+  f.doc.querySelector('#DropDownIOLModel').value='MA60MA';
+  const definition=JSON.parse(JSON.stringify(LENS_SOURCE_DEFINITIONS.evo));
+  assert.equal('options' in definition,false);
+  assert.deepEqual(lensSourcesBridge(definition).selected,{value:'MA60MA',label:'MA60MA',kind:'family'});
+});
+
 test('read native selected model with site-scoped current constants and shared rows only for both-eye profiles',t=>{
   const f=fixture(t,'evo');f.doc.querySelector('#DropDownIOLModel').value='ZCB00';f.doc.querySelector('#txtAConstant').value='119.3';const result=f.read();
   assert.equal(result.selected.label,'J&J ZCB00');assert.deepEqual(result.parameters,[{key:'aConstant',value:'119.3',unit:'1',sourceControl:'#txtAConstant'}]);

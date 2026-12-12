@@ -38,6 +38,6 @@ Kane 的 6 個精確型號為 MN60MA、SA60AT、SN60WF、AR40e、ZCB00、409M。
 
 ## 交付及檢查
 
-- `src/lens-sites-other.js`：6 個入口的選項控制定義、K6 23 項、Kane 29 項、DGS 13 項及 Toric 3 幾何項，另有精確 membership 與站別參數證據。
+- `src/lens-sites-other.js` 保留 6 個入口的控制項定義。K6 23 項、Kane 29 項、DGS 13 項及 Toric 3 幾何項的來源、歸屬與站別參數來自 [iol-database](https://github.com/eyeduck-ai/iol-database/tree/v2.0.0)。
 - `artifacts/lens-catalog-038/other-sources.json`：來源網址、SHA-256、查核時間、完整公開選項、每個 option 所帶參數與正常同意後取得的完整 Kane 清單／常數。
 - `tests/lens-sites-other.test.js`：從官方 literal arrays 解析後核對所有項目及常數／power ranges、group 與精確 model 的方向性、眼別 scope、Toric geometry 及 Kane 29 選項／完整站別參數和 change handler。這些是本機 source／合成回歸，並非 15 站的 Chrome 原生計算驗收。

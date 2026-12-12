@@ -54,6 +54,28 @@ test('invalid catalog import is rejected before any storage mutation',async t=>{
   const f=await fixture(t),document=exportLensCatalogDocument([],{now:timestamp});document.apiKey='SYNTHETIC-KEY';await assert.rejects(f.api.saveLensCatalog(document),/結構/);assert.deepEqual(f.calls,[]);
 });
 
+test('an import cannot assign an existing published option to a second identity',async t=>{
+  const f=await fixture(t),original=DEFAULT_LENS_CATALOG.entries.find(entry=>entry.modelCode==='DIB00');
+  const conflicting={...original,id:'model:test:OTHER',manufacturer:'Test',modelCode:'OTHER'};
+  const document={...DEFAULT_LENS_CATALOG,sources:[],entries:[conflicting]};
+  await assert.rejects(f.api.saveLensCatalog(document),/多個對照/);
+  assert.deepEqual(f.calls,[]);
+});
+
+test('a filtered ESCRS menu cannot assign a duplicate label or its parameters to an eye',async t=>{
+  const url=LENS_DEFINITIONS.escrs.url,selected={value:'AC 205',label:'AC 205',kind:'model'};
+  const control={control:'linked-select',controlId:'OD.model',eye:'OD',role:'primary',manufacturer:'Ophtec',
+    status:'read',options:[{...selected,available:true}],selected,parameters:snapshot().parameters};
+  const f=await fixture(t,{url,script:async()=>[{frameId:0,result:{
+    siteId:'escrs',status:'read',url,capturedAt:timestamp,controls:[control],
+  }}]});
+  const read=await f.api.readLensOptions(41,{eye:'OD'});
+  assert.equal(read.snapshots.length,1);
+  assert.equal(read.snapshots[0].selected,null);
+  assert.deepEqual(read.snapshots[0].parameters,[]);
+  assert.equal(f.calls.some(call=>call.type==='local.set'),false);
+});
+
 test('unavailable lens collection preserves the saved catalog without any storage access',async t=>{
   const f=await fixture(t),original=exportLensCatalogDocument([snapshot()],{now:timestamp});f.local.biometryLensCatalog=structuredClone(original);await assert.rejects(f.api.collectLensSnapshot({siteId:'evo',status:'unavailable'}),/保留/);assert.deepEqual(f.local.biometryLensCatalog,original);assert.deepEqual(f.calls,[]);
 });

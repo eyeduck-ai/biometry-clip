@@ -21,7 +21,8 @@ The current guides cover **Biometry-Clip 0.5.4**. Earlier validation records and
 - [JSON Schema](../schemas/biometry-clipboard.schema.json): current machine-readable case/library contract.
 - [Calculation result JSON Schema](../schemas/biometry-calculation-runs.schema.json) defines the versioned result export.
 - [Lens transfer](lens-transfer.md) and [lens registry](lens-registry-038.md): site-specific lens selection, model precision and constants.
-- [Public ESCRS seven-formula constants](../data/README.md): 645 source lens options, JSON/CSV, offline searchable page, coverage and independent recheck summaries.
+- [iol-database v2.0.0](https://github.com/eyeduck-ai/iol-database/tree/v2.0.0) supplies the shared lens models, cross-site menu names and formula presets. The [development guide](development.md#shared-iol-data) explains how Clip installs and uses the pinned data package.
+- [ESCRS seven-formula lookup](../data/README.md) covers 645 source options and includes the original verification report and links to the archived snapshot.
 - [Site adapter reference](site-adapters.md): technical field mapping background; use the current [site list](supported-sites.md) for product scope.
 
 ## Research and validation archive

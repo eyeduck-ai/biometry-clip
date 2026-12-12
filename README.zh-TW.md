@@ -60,6 +60,6 @@ npm run check
 
 完成後在 Chrome 載入 `dist`。`npm run dev` 僅啟動開發介面，不會安裝擴充功能。完整流程及架構請見[開發說明](docs/development.md)與 [v0.4.0 架構檢視](docs/architecture-review-0.4.0.md)。其餘文件見[文件索引](docs/README.md)。
 
-另提供 [ESCRS 七公式晶體常數資料集](data/README.md)：645 個原站晶體選項的 JSON、CSV 與離線查詢頁。它保留各公式觀察值，不把單一常數視為通用值。
+`npm ci` 會安裝鎖定版本的 [iol-database v2.0.0](https://github.com/eyeduck-ai/iol-database/tree/v2.0.0) 純資料套件。Clip 將晶體型號、各站選單名稱與各公式預設值打包，供離線查詢。其他專案可直接讀取同一份 [JSON](https://github.com/eyeduck-ai/iol-database/blob/v2.0.0/data/iol.json) 與 [JSON Schema](https://github.com/eyeduck-ai/iol-database/blob/v2.0.0/schemas/iol.schema.json)。[ESCRS 七公式查詢](data/README.md) 涵蓋 645 個原站選項。
 
 GitHub：[eyeduck-ai/biometry-clip](https://github.com/eyeduck-ai/biometry-clip)。

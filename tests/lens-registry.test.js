@@ -134,8 +134,12 @@ test('native disabled, missing and duplicate options override packaged availabil
 test('published duplicate ESCRS labels remain duplicate and cannot be automatically selected',()=>{
   const sources=catalog.sources.filter(source=>source.siteId==='escrs'&&source.manufacturer==='Ophtec');assert.ok(sources.length);
   assert.equal(sources[0].options.filter(option=>option.value==='AC 205').length,2);
-  const entry=exact('Ophtec','AC 205');assert.ok(entry);
-  const result=plan(caseFor(entry),'escrs');assert.equal(result.status,'manual');assert.deepEqual(result.selections,[]);
+  assert.equal(exact('Ophtec','AC 205'),undefined);
+  const raw={iolSourceSite:'escrs',iolSourceManufacturer:'Ophtec',iolSourceControl:'OD.model',iolSourceValue:'AC 205',iolSourceLabel:'AC 205'};
+  for(const candidate of [raw,{...raw,iolCatalogId:'model:ophtec:AC205'},{iolCatalogId:'model:ophtec:AC205'}]){
+    const result=plan({eyes:{OD:candidate}},'escrs',{}, {controls:[{controlId:'OD.model',manufacturer:'Ophtec',menuOpen:true,options:[sources[0].options[0]]}]});
+    assert.equal(result.status,'manual');assert.deepEqual(result.selections,[]);
+  }
 });
 
 test('source-only cached catalogs merge without shrinking published lists and keep source parameters by formula',()=>{

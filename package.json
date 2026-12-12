@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@paddleocr/paddleocr-js": "0.4.2",
+    "iol-database": "https://github.com/eyeduck-ai/iol-database/releases/download/v2.0.0/iol-database-2.0.0.tgz",
     "pdfjs-dist": "6.5.438"
   },
   "devDependencies": {

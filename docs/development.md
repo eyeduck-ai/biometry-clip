@@ -38,7 +38,7 @@ The production build uses stable extension entry names and excludes development-
 | Browser transport | `src/platform.js`, `src/background.js` | Chrome messaging, active tabs, permissions and storage ownership |
 | Site integration | `src/sites.js`, `src/adapters/`, `src/bridge.js`, `src/tab-transfer.js` | URL matching, field inspection/read/fill, eyes, modes and units |
 | Calculator results | `src/result-sites.js`, `src/result-probe.js`, `src/result-adapters/`, `src/result-service.js`, `src/result-store.js` | Result-page matching, DOM capture, per-tab watches and IndexedDB history |
-| Lens data | `src/lens-*` | Source selection, canonical identity, site-specific mappings and constants |
+| Lens data | `src/iol-data.js`, `src/lens-*`, `src/escrs-constants.js` | Load shared IOL data, resolve calculator menu options and query site-specific presets |
 | Import and OCR | `src/ocr/` | Native PDF routing, selected-page rasterization, local/cloud OCR and field evidence |
 | Review | `src/import-review-ui.js`, `src/import-preview.js`, `src/import-progress.js` | OD/OS candidates, bounded source preview, resource cleanup and elapsed time |
 | Exchange | `src/interchange.js`, `schemas/` | Versioned public JSON contract |
@@ -72,11 +72,17 @@ Do not automatically submit clinical calculations or silently guess a lens model
 
 For result adapter changes, compare the captured eye, formula and candidate values against the calculator output for the tested mode. Cover manual capture, automatic capture, reopening the panel and JSON/CSV export as applicable. Record which checks used the live calculator and which replayed a saved synthetic result page. [Result verification](calculation-results.md#adapter-verification)
 
+## Shared IOL data
+
+`npm ci` installs the data-only [iol-database v2.0.0](https://github.com/eyeduck-ai/iol-database/tree/v2.0.0) package from the GitHub release URL pinned in `package.json`. The lockfile records the archive integrity hash. The package exports [lens data](https://github.com/eyeduck-ai/iol-database/blob/v2.0.0/data/iol.json) as `iol-database/data` and its [JSON Schema](https://github.com/eyeduck-ai/iol-database/blob/v2.0.0/schemas/iol.schema.json) as `iol-database/schema`. The data release is 2.0.0 and the JSON structure is version 1.0.
+
+Clip bundles the data at build time. To correct a model, menu name or preset, update the shared database, then pin the new release in Clip and refresh the lockfile. Keep calculator controls and transfer logic in Clip. Check that duplicate labels, formula-specific blanks and one-way model-to-family links survive the upgrade.
+
+After installation, use the [ESCRS lookup](../data/README.md) offline with `node scripts/query-escrs-constants.mjs SN60WF`. Run `node --test tests/escrs-constants.test.js` to check the snapshot and historical verification records. Only the [historical reconstruction scripts](research-escrs-constants-039.md#重建與查詢) need the original research inputs.
+
 ## Compatibility and publishing
 
 Case and library backups use the established `biometry-clipboard` protocol. Versions 1.0–1.4 can be imported. Version 1.4 adds a bounded report summary and shares the 1.3 calculator field units. Ordinary exports use 1.3. The Python kit exchanges single measurements with its `ExtractionResult` schema 1.2. The report summary is stripped from requests to calculator tabs. [Backup schema](interchange.md) · [Parser exchange](parser-exchange.md)
-
-The public [ESCRS constants snapshot](../data/README.md) is queryable directly with `node scripts/query-escrs-constants.mjs SN60WF`. Its read-only CLI does not depend on local research artifacts. Historical reconstruction/checkpoint scripts still need the non-distributed research inputs described in the [collection record](research-escrs-constants-039.md#重建與查詢).
 
 Run `npm run check` and inspect the generated manifest/CSP before packaging. The optional `scripts/package-extension.py` verifies a recorded successful check log, archive bytes and ZIP CRC; it is a release workflow, not a replacement for tests or manual browser checks. Follow that script's current log/artifact expectations when preparing a release.
 

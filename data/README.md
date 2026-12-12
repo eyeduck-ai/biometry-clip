@@ -1,49 +1,29 @@
-# ESCRS seven-formula constant observations
+# ESCRS 七公式常數查詢
 
-這是 Biometry-Clip 另行公開、可供其他專案查詢的**晶體常數觀察資料集**，不屬於病人個案資料，也不會因開啟查詢頁而自動貼入計算網站。
+Biometry-Clip 從 [iol-database v2.0.0](https://github.com/eyeduck-ai/iol-database/tree/v2.0.0) 讀取晶體選項和公式參數。其他專案可[下載相同版本的完整 JSON](https://github.com/eyeduck-ai/iol-database/releases/download/v2.0.0/iol.json)，並以 [JSON Schema 1.0](https://github.com/eyeduck-ai/iol-database/blob/v2.0.0/schemas/iol.schema.json) 驗證結構。更新型號、跨站名稱或常數時，請在共用資料庫維護來源和對照。
 
-## 來源與範圍
+## 在 Biometry-Clip 查詢
 
-- 來源：[ESCRS IOL Calculator](https://iolcalculator.escrs.org/) 的原站晶體選單與選型後預置參數。
-- 觀察日期：**2026-11-15**；JSON 各列保留原始 `capturedAt`。此公開快照未重新查詢或更新原站數值。
-- 來源選項 **645 列**：一般 465、Toric 180；每列七個參數位置，共 **4,515** 個位置。
-- 已觀察到數值 4,363 個；原站空白 152 個；沒有待收集或未顯示欄位。617 列七欄有值，9 列部分空白，19 列七欄皆空。
-- 獨立重新載入核對 28 列，包含全部 19 列七欄皆空來源；28/28 一致。此重查樣本不等於對所有列作第二次獨立核對。
-
-數值是當時原站表單的預置值，**不保證反映今日原站或適用於任何特定臨床情況**。使用時應回原站核對晶體、公式及常數；不能把一種公式的常數直接套用到另一公式。
-
-## 檔案與查詢
-
-| 檔案 | 用途 |
-| --- | --- |
-| [escrs-formula-constants.json](escrs-formula-constants.json) | 含來源、七公式定義、逐列數值／狀態及覆蓋摘要的標準資料 |
-| [escrs-formula-constants.csv](escrs-formula-constants.csv) | 每列晶體選項，每個公式各有值與狀態欄；UTF-8 BOM |
-| [escrs-constants-lookup.html](escrs-constants-lookup.html) | 內嵌完整資料的獨立搜尋頁，可離線開啟；JSON／CSV 下載連結指向同資料夾 |
-| [coverage.json](coverage.json) | 來源列、模式與參數狀態統計 |
-| [verification-report.json](verification-report.json) | 28 列獨立重查的結果與來源追溯資訊 |
-| [duplicate-labels.json](duplicate-labels.json) | 七組同名選項及參數差異，保留原始來源列 |
-
-下載查詢頁及同資料夾 JSON／CSV 後，以瀏覽器開啟 HTML 即可使用，不需啟動擴充功能或網站伺服器。從專案根目錄也可執行：
+在專案根目錄執行 `npm ci` 安裝鎖定的純資料套件後，即可離線查詢。套件提供 `iol-database/data` 和 `iol-database/schema` 兩個 JSON 匯入路徑。
 
 ```sh
 node scripts/query-escrs-constants.mjs SN60WF
 node scripts/query-escrs-constants.mjs "AC 205"
+node scripts/build-escrs-query.mjs
 ```
 
-CLI 只讀取此公開快照；輸出包括來源網址、擷取時間與命中列。它不呼叫原站或更新常數。
+CLI 只讀取共用資料庫中 `siteId` 為 `escrs` 的選項，輸出原始來源網址、擷取時間、命中數與各列參數。第二個例子會保留兩筆 Ophtec 同名選項。辨識來源列時請同時核對模式、廠商、`optionIndex` 與原始名稱。`optionIndex` 只代表本次選單中的位置。
 
-## 格式與缺值
+第三個指令會在 `artifacts/escrs-constants-2.0.0/` 產生 `escrs-constants-lookup.html`、JSON、CSV 與統計。直接用瀏覽器開啟 HTML 即可離線搜尋，保留同目錄的 JSON 和 CSV 即可使用下載連結。這些輸出可隨時從共用資料重建。
 
-格式為 `biometry-escrs-formula-constants`、`schemaVersion: "1.0"`，保持既有協定名稱。[JSON Schema](../schemas/escrs-formula-constants-1.0.schema.json)。
+原查詢格式仍沿用 [biometry-escrs-formula-constants 1.0](../schemas/escrs-formula-constants-1.0.schema.json)。每一欄保留原始數值字串 `rawValue` 或 `null`，並以 `status` 區分 `observed`、`blank`、`not-exposed` 和 `not-collected`。Hoffer pACD 和其他公式的 A constant 分開保存。Toric 晶體的 Cooke 與 Hill-RBF 數值在切回一般模式後讀取，相關脈絡保存在 `selectionContext`、`revealedInMode` 及 `sourceSelectionVerified`。
 
-七個 key 為 `barrettAConstant`、`cookeAConstant`、`evoAConstant`、`hillRbfAConstant`、`hofferPacd`、`kaneAConstant`、`pearlDgsAConstant`。Hoffer pACD 與 A constant 是不同參數；原站未標示的單位保留空字串。
+## 2026-11-15 的觀察與核對
 
-每個參數保存原始字串 `rawValue` 或 `null`，另以 `status` 區分 `observed`、`blank`、`not-exposed`、`not-collected`。本快照只有前兩種狀態；原站空白沒有補零、推算或以其他晶體／公式代替。
+[ESCRS IOL Calculator](https://iolcalculator.escrs.org/) 的原始快照共有 645 列，一般模式 465 列、Toric 180 列。4,515 個欄位中有 4,363 個數值和 152 個原站空白。617 列七欄皆有值，9 列部分空白，19 列七欄皆空。數值只反映當時的表單預設，請回原站核對。缺值不以其他公式或晶體的數字填補。
 
-來源列識別包含模式、廠商、`optionIndex` 及原始名稱。同名選項不去重，`optionIndex` 只是這次選單的位置，並非永久晶體型號 ID。Toric 列的 Cooke／Hill-RBF 值是在選擇 Toric 晶體後切回一般模式觀察，相關 metadata 保留在列內，**不代表原站提供這兩公式的 Toric 計算功能**。
+[獨立重查報告](verification-report.json) 保留當時重新載入網站核對的 28 列識別資訊與時間，包含全部 19 列七欄皆空的選項。當時 28 列均一致。`checkpoint` 是歷史來源名稱。執行 `node --test tests/escrs-constants.test.js` 可核對共用資料的涵蓋率和這些來源列，測試不會連線重新觀察網站。
 
-## 公開整理與重建
+## 歷史檔案
 
-六份檔案經欄位結構及交叉核對後，由完成的研究輸出整理：內容僅有晶體廠商／型號、站內常數、模式、時間及核對追溯資訊，沒有病人識別、測量、API 金鑰、原始截圖或瀏覽器 session。獨立頁內嵌資料與 JSON 對齊；CSV 與逐列狀態一致。
-
-重查報告中的 `checkpoint` 是歷史來源名稱，不是隨附檔案的連結。原始研究目錄、checkpoint 與畫面證據未收入公開資料。歷史重建 scripts 需要那些本機研究輸入；一般使用者直接查詢本資料夾即可。[收集方法與防殘值驗證](../docs/research-escrs-constants-039.md)。
+若要重現拆分前的版本，請使用[原始快照目錄](https://github.com/eyeduck-ai/biometry-clip/tree/ac0360deed29718076bfe5f87878442a7bd47a9f/data)。其中保留七公式 JSON、CSV、離線查詢頁、覆蓋統計和同名選項差異。下載 HTML、JSON 與 CSV 至同一資料夾即可使用當時的離線查詢頁。原始研究的[收集方法與防殘值驗證](../docs/research-escrs-constants-039.md)另有紀錄。

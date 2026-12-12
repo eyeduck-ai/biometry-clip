@@ -1,7 +1,15 @@
-import {readFile,writeFile} from 'node:fs/promises';
-import {validateEscrsConstants,summarizeEscrsConstants} from '../src/escrs-constants.js';
-const dir=new URL('../artifacts/escrs-constants-039/',import.meta.url);
-const data=validateEscrsConstants(JSON.parse(await readFile(new URL('escrs-formula-constants.json',dir),'utf8')));
+import {mkdir,readFile,writeFile} from 'node:fs/promises';
+import {escrsConstantsFromDatabase,escrsConstantsCsv,validateEscrsConstants,summarizeEscrsConstants} from '../src/escrs-constants.js';
+const historical=process.argv.includes('--historical');
+const db=historical?null:(await import('../src/iol-data.js')).IOL_DATABASE;
+const dir=new URL('../artifacts/escrs-constants-'+(historical?'039':db.version)+'/',import.meta.url);
+const json=new URL('escrs-formula-constants.json',dir);
+const data=historical?validateEscrsConstants(JSON.parse(await readFile(json,'utf8'))):escrsConstantsFromDatabase(db);
+if(!historical){
+  await mkdir(dir,{recursive:true});
+  await writeFile(json,JSON.stringify(data,null,2)+'\n');
+  await writeFile(new URL('escrs-formula-constants.csv',dir),escrsConstantsCsv(data));
+}
 const summary=summarizeEscrsConstants(data);
 const embedded=JSON.stringify({...data,querySummary:summary}).replaceAll('<','\\u003c');
 const html=String.raw`<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ESCRS 晶體七公式參數查詢</title><style>

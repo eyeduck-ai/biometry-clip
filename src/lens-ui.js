@@ -1,5 +1,6 @@
 import {escapeHtml as esc,icon} from './ui.js';
 import {manufacturerKey} from './lens-registry.js';
+import {currentLensId} from './iol-data.js';
 
 const roles=new Set(['primary','implanted','exchange']);
 const kinds=new Set(['model','family','group']);
@@ -82,8 +83,8 @@ function displayEntry(entry){
 /** Native compact controls only; the app owns state, focus and change events. */
 export function lensMarkup({eye='OD',data={},catalog,inventory,search='',open}={}){
   checkEye(eye);
-  const current=data?.eyes?.[eye]||data||{},currentId=clean(current.iolCatalogId),query=clean(search).normalize('NFKC').toLocaleLowerCase();
-  const all=entries(catalog),found=all.filter(entry=>!query||[entry.manufacturer,entry.name,entry.modelCode].some(value=>clean(value).normalize('NFKC').toLocaleLowerCase().includes(query)))
+  const current=data?.eyes?.[eye]||data||{},currentId=currentLensId(clean(current.iolCatalogId)),query=clean(search).normalize('NFKC').toLocaleLowerCase();
+  const all=entries(catalog),found=all.filter(entry=>!query||[entry.manufacturer,entry.name,entry.modelCode,...(entry.aliases||[]).map(a=>a.label)].some(value=>clean(value).normalize('NFKC').toLocaleLowerCase().includes(query)))
     .map((entry,index)=>({entry,index})).sort((a,b)=>(a.entry.kind==='model'?0:1)-(b.entry.kind==='model'?0:1)||a.index-b.index).map(item=>item.entry);
   let shown=found.slice(0,100);
   const currentEntry=all.find(entry=>entry.id===currentId);

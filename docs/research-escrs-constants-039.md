@@ -1,19 +1,18 @@
 # ESCRS 晶體七公式預置參數資料
 
-此資料與跨站晶體型號目錄分開保存，供後續查詢及其他專案交換使用。來源是 [ESCRS IOL Calculator](https://iolcalculator.escrs.org/) 的實際輸入表單；沒有以其他公式的數值推算、換算或補值。
+本頁記錄 2026-11-15 從 [ESCRS IOL Calculator](https://iolcalculator.escrs.org/) 表單收集七公式參數的方法。這批觀察資料已整合至 [iol-database v2.0.0](https://github.com/eyeduck-ai/iol-database/tree/v2.0.0)，保留每個選項的原始數值與空白狀態。
 
 依據 [ESCRS FAQs](https://iolcalculator.escrs.org/faqs)，原站優先採用公式作者指定的晶體常數；未指定時使用 IOLCon 的優化值或廠商／ULIB 建議值。因此七個欄位各自保存，不能把同款晶體的一個 A constant 當成所有公式共用的數值。此研究收集的是當下表單的預置值，沒有把數值相同推定為來源相同。
 
 ## 查詢及交換檔
 
-- [公開資料集說明](../data/README.md)
-- [七公式 JSON](../data/escrs-formula-constants.json)
-- [CSV](../data/escrs-formula-constants.csv)
-- [可搜尋查詢頁](../data/escrs-constants-lookup.html)
-- [覆蓋統計](../data/coverage.json)
-- [獨立頁面重查報告](../data/verification-report.json)
-- [同名選項差異](../data/duplicate-labels.json)
-- [JSON Schema 1.0](../schemas/escrs-formula-constants-1.0.schema.json)
+目前的[查詢說明](../data/README.md)使用共用資料庫的 [JSON](https://github.com/eyeduck-ai/iol-database/blob/v2.0.0/data/iol.json) 與 [JSON Schema](https://github.com/eyeduck-ai/iol-database/blob/v2.0.0/schemas/iol.schema.json)。Clip 保留當時的[獨立頁面重查報告](../data/verification-report.json)。
+
+下列檔案可供重現拆分前的快照。
+
+- [七公式 JSON](https://github.com/eyeduck-ai/biometry-clip/blob/ac0360deed29718076bfe5f87878442a7bd47a9f/data/escrs-formula-constants.json) 與[原查詢格式的 JSON Schema 1.0](../schemas/escrs-formula-constants-1.0.schema.json)
+- [CSV](https://github.com/eyeduck-ai/biometry-clip/blob/ac0360deed29718076bfe5f87878442a7bd47a9f/data/escrs-formula-constants.csv) 與[離線查詢頁](https://github.com/eyeduck-ai/biometry-clip/blob/ac0360deed29718076bfe5f87878442a7bd47a9f/data/escrs-constants-lookup.html)
+- [覆蓋統計](https://github.com/eyeduck-ai/biometry-clip/blob/ac0360deed29718076bfe5f87878442a7bd47a9f/data/coverage.json) 與[同名選項差異](https://github.com/eyeduck-ai/biometry-clip/blob/ac0360deed29718076bfe5f87878442a7bd47a9f/data/duplicate-labels.json)
 
 來源目錄有 645 個選項列，一般 465、Toric 180。每一列保留廠商、模式、原始選單序號 `optionIndex`（由零起算）及原始名稱，再以七個固定參數 key 保存狀態：
 
@@ -62,17 +61,19 @@ Toric 模式五欄與切回一般模式七欄的對照畫面保留於本機研�
 
 ## 重建與查詢
 
-一般查詢不需要研究輸入。下載 `data` 內的查詢頁、JSON、CSV 後，可直接開啟 `escrs-constants-lookup.html` 離線搜尋，或在專案根目錄執行：
+在專案根目錄安裝鎖定的純資料套件後，即可離線查詢。
 
 ```sh
+npm ci
 node scripts/query-escrs-constants.mjs SN60WF
+node scripts/build-escrs-query.mjs
 ```
 
-CLI 直接讀取公開的 `data/escrs-formula-constants.json`。查詢頁以來源、廠商、型號、模式及參數狀態篩選，不會自動把這些常數貼入計算網站。
+CLI 從 `iol-database/data` 讀取 ESCRS 的原始選項，保留每列的識別資訊及七公式讀值。最後一個指令會產生 `artifacts/escrs-constants-2.0.0/escrs-constants-lookup.html` 及相應的 JSON、CSV 與統計。開啟 HTML 即可離線查詢。
 
 以下是歷史重建流程，**需要本機研究輸入，不是全新 clone 後可直接執行的下載／蒐集指令**：
 
 - `node scripts/build-escrs-constants.mjs` 需要原始 `escrs-master.json` 與已驗證 checkpoint，從忽略的 `artifacts` 研究目錄整合。它拒絕名稱／序號不符、七欄長度不符、無效數值或同來源衝突。舊的未清空紀錄不納入；`coverage.complete` 只有在全部來源列的七欄均已檢查時成立，原站真實空白仍可完成檢查。
-- `node scripts/build-escrs-query.mjs` 讀取研究目錄內的 JSON，將獨立查詢頁及統計寫回該目錄。它不是公開 `data` 快照的自動更新指令。
+- `node scripts/build-escrs-query.mjs --historical` 讀取研究目錄內的 JSON，將獨立查詢頁及統計寫回該目錄。共用資料庫由 `iol-database` 專案另行維護。
 
 公開的六份資料檔由完成研究輸出另行整理，僅包含晶體選項、公式預置參數與核對資訊，未包含病人資料。獨立查詢頁內嵌資料已與公開 JSON 對齊；原始研究 checkpoint 不在公開快照內。

@@ -2,6 +2,7 @@ import {DEFAULT_GEMINI_MODEL,DEFAULT_PADDLE_MODEL,cloudPermissionOrigins,migrate
 import {DEFAULT_TRANSFER_SETTINGS,transferSettings} from './transfer-defaults.js';
 import {buildLensReadRows,exportLensCatalogDocument,parseLensCatalogDocument} from './lens-catalog.js';
 import {LENS_DEFINITIONS,DEFAULT_LENS_CATALOG,mergeLensCatalog} from './lens-registry.js';
+import {isAmbiguousLens} from './iol-data.js';
 import {lensTransferBridge,createLensTransfer} from './lens-transfer.js';
 import { matchSite } from './sites.js';
 import { siteBridge } from './bridge.js';
@@ -118,6 +119,7 @@ async function writeLensCatalog(document){
 }
 export async function saveLensCatalog(document){
   const value=parseLensCatalogDocument(document);
+  mergeLensCatalog(value); // Reject conflicts with the bundled identities before overwriting storage.
   return lockLensCatalog(()=>writeLensCatalog(value));
 }
 const lensSourceKey=source=>JSON.stringify([source.siteId,source.controlId||'primary',source.eye||'',source.manufacturer||'']);
@@ -158,8 +160,9 @@ function materializeLensSnapshots(profile,inventory,definition){
     const fallback=published.length?published:descriptor?.options||[];
     const options=[...(control.options?.length?control.options:fallback)];
     if(control.selected&&!options.some(option=>option.value===control.selected.value&&option.label===control.selected.label))options.push({...control.selected,available:true});
-    const unique=new Map(options.map(option=>[JSON.stringify([option.value,option.label,option.kind]),option]));
-    return {siteId:profile.id,status:'read',url:inventory.url||profile.url,capturedAt:inventory.capturedAt||new Date().toISOString(),control:control.control,controlId:control.controlId,...(control.eye?{eye:control.eye}:{}),...(control.formula?{formula:control.formula}:{}),role:control.role||'primary',...(manufacturer?{manufacturer}:{}),options:[...unique.values()],selected:control.selected,parameters:control.selected?control.parameters||[]:[],navigationExpected:!!control.navigationExpected};
+    const selected=control.selected && !isAmbiguousLens({siteId:profile.id,controlId:control.controlId,manufacturer,...control.selected}) &&
+      options.filter(o=>o.value===control.selected.value&&o.label===control.selected.label).length===1?control.selected:null;
+    return {siteId:profile.id,status:'read',url:inventory.url||profile.url,capturedAt:inventory.capturedAt||new Date().toISOString(),control:control.control,controlId:control.controlId,...(control.eye?{eye:control.eye}:{}),...(control.formula?{formula:control.formula}:{}),role:control.role||'primary',...(manufacturer?{manufacturer}:{}),options,selected,parameters:selected?control.parameters||[]:[],navigationExpected:!!control.navigationExpected};
   }).filter(snapshot=>snapshot.options.length);
 }
 export async function readLensOptions(tabId,options={}){

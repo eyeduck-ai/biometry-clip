@@ -1,11 +1,17 @@
+import {EVO_TECNIS_LENS_DEFINITIONS} from './lens-sites-apacrs.js';
+
 /** Site values identify a selected option, not a universal clinical lens. */
 export const LENS_CATALOG_FORMAT='biometry-lens-catalog';
 export const LENS_CATALOG_VERSION='1.1';
-export const LENS_SOURCE_DEFINITIONS=Object.freeze({
-  evo:{siteId:'evo',url:'https://www.evoiolcalculator.com/Calculator.aspx',allowedHosts:['evoiolcalculator.com'],control:'native-select',selector:'#DropDownIOLModel',navigationExpected:true,geometryValues:['Standard'],familyValues:['Tecnis','AR40e/E/M','Vivity','Panoptix','Aspire','Beyond','Envy','LuxGood','LuxSmart','LuxLife','Eyhance','PureSee','Synergy','Odyssey','EMV','Galaxy','PU6A/AS','PN6A/AS','409M/MP','509M/MP','621P/PY'],parameters:[{key:'aConstant',selector:'#txtAConstant',unit:'1'}]},
-  'evo-toric':{siteId:'evo-toric',url:'https://www.evoiolcalculator.com/Toric.aspx',allowedHosts:['evoiolcalculator.com'],control:'native-select',selector:'#DropDownToric',navigationExpected:true,geometryValues:['Posterior','Anterior','Bitoric'],familyValues:['Tecnis','SA6ATx','SN6ATx','CNW0Tx','Vivity','Panoptix','MX60T','MX60ET','Aspire','Envy','LuxGood','LuxSmart','LuxLife','ZCU','Eyhance','PureSee','Synergy','Odyssey','Kowa','Nidek','EMV','Galaxy','Simedice','709M/MP','929M/MP','939M/MP'],parameters:[{key:'aConstant',selector:'#txtAConstant',unit:'1'}]},
-  'tecnis-toric':{siteId:'tecnis-toric',url:'https://tecnistoriccalc.com/calculator/',control:'custom-family',selector:'.lens-select a[data-bs-attribute]',valueAttribute:'data-bs-attribute',labelSelector:'img[alt]',selectedSelector:'#lens',parameters:[{key:'constantFactor',selector:'#constantFactor',unit:'site-defined',methodSelector:'#constantFactorLabel'}]},
-});
+
+// The original read bridge consumes one flat, serializable control per site.
+// It inspects the live menu and only needs the type hints from the shared data.
+export const LENS_SOURCE_DEFINITIONS=Object.freeze(Object.fromEntries(
+  Object.entries(EVO_TECNIS_LENS_DEFINITIONS).map(([siteId,{controls,...site}])=>{
+    const {id,role,options,activatorSelector,requireNoResultsSelector,...readControl}=controls[0];
+    return [siteId,{...site,...readControl}];
+  })
+));
 
 /** Self-contained, read-only function for chrome.scripting.executeScript. */
 export function lensSourcesBridge(definition) {

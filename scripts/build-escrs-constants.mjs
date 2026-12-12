@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { escrsConstantsCsv } from '../src/escrs-constants.js';
 
 const root=path.resolve(import.meta.dirname,'..');
 const out=path.join(root,'artifacts/escrs-constants-039');
@@ -61,11 +62,7 @@ const payload={format:'biometry-escrs-formula-constants',schemaVersion:'1.0',sou
  ]};
 await fs.mkdir(out,{recursive:true});
 await fs.writeFile(path.join(out,'escrs-formula-constants.json'),JSON.stringify(payload,null,2)+'\n');
-const csvCell=x=>'"'+String(x??'').replaceAll('"','""')+'"';
-const columns=['manufacturer','mode','optionIndex','label','sourceUrl','capturedAt','captureMethod',...definitions.flatMap(f=>[f.key,f.key+'Status'])];
-const csv=[columns,...rows.map(row=>[row.manufacturer,row.mode,row.optionIndex,row.label,row.sourceUrl,row.capturedAt,row.captureMethod,
- ...definitions.flatMap(f=>[row.parameters[f.key].rawValue,row.parameters[f.key].status])])].map(row=>row.map(csvCell).join(',')).join('\r\n')+'\r\n';
-await fs.writeFile(path.join(out,'escrs-formula-constants.csv'),'\uFEFF'+csv);
+await fs.writeFile(path.join(out,'escrs-formula-constants.csv'),escrsConstantsCsv(payload));
 await fs.writeFile(path.join(out,'coverage.json'),JSON.stringify(payload.coverage,null,2)+'\n');
 await fs.writeFile(path.join(out,'duplicate-labels.json'),JSON.stringify({format:'biometry-escrs-duplicate-labels',schemaVersion:'1.0',sourceUrl:master.url,groups:duplicateGroups},null,2)+'\n');
 console.log(JSON.stringify(payload.coverage));

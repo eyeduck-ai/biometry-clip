@@ -22,7 +22,7 @@
 
 `APACRS_MODEL_PROJECTIONS` 使用 APACRS 公開系列代碼，及 TECNIS 官方 matrix 的實際完整代碼，將 ZCT／ZCU／DIU／ZKU／ZLU／ZXT／ZHW 的具體成員連到該系列選項。這是多對一的 member 投影，不是反向的精確型號 alias；不把 USA 項目當成無地區限制的通用目標。
 
-資料在 [apacrs-sources.json](../artifacts/lens-catalog-038/apacrs-sources.json)，執行期定義、來源、別名與站別參數位於 `src/lens-sites-apacrs.js`。
+原始研究輸出為 `artifacts/lens-catalog-038/apacrs-sources.json`。目前來源、別名與站別參數由 [iol-database](https://github.com/eyeduck-ai/iol-database/tree/v2.0.0) 維護。網站控制項定義仍在 `src/lens-sites-apacrs.js`。
 
 ## EVO 官方投影規則
 
@@ -38,7 +38,7 @@ EVO Regular 33 項、Toric 29 項的公開 option 值及名稱均保存。Regula
 
 選擇 family 會更新 `#lens`、SE IOL Power 選項與常數顯示，不會直接按計算。若已存在結果，原站會顯示 lens-change confirmation；執行期必須保留此邊界，不自行接受確認。公開的常數 119.3／118.8 是相應量測方法的預設，不是任意 source model 的跨站通用常數。
 
-EVO／TECNIS 原始資料見 [evo-tecnis-data.json](../artifacts/lens-catalog-038/evo-tecnis-data.json) 與 [原始檔雜湊](../artifacts/lens-catalog-038/source-file-hashes.json)。
+EVO／TECNIS 的公開對照可從[資料來源紀錄](https://github.com/eyeduck-ai/iol-database/blob/v2.0.0/sources/README.md)追溯。原始研究輸出位於本機 `artifacts/lens-catalog-038/`。
 
 ## 回歸測試
 
