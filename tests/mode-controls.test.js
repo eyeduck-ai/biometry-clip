@@ -58,11 +58,12 @@ test('ESCRS reads the visible selected LVC subtype in the matching eye',t=>{
 test('ESCRS required initials prefer true initials then ID then name, without changing stored identity',async t=>{
   setup(t,'<label for="initials">Patient Initials</label><input id="initials" required>','https://iolcalculator.escrs.org/');
   const p={...findSite('escrs'),writeSettleMs:0},data=emptyCase();data.patient.patientId='SYNTHETIC-ID';data.patient.name='SYNTHETIC NAME';
-  const original=structuredClone(data.patient);
-  let plan=siteBridge('preview',p,data,{eye:'OD'});await siteBridge('apply',p,data,{eye:'OD',expected:plan.rows});
+  const original=structuredClone(data.patient),options={eye:'OD',includeIdentifiers:true};
+  let plan=siteBridge('preview',p,data,options);await siteBridge('apply',p,data,{...options,expected:plan.rows});
   assert.equal(document.querySelector('#initials').value,'SYNTHETIC-ID');assert.deepEqual(data.patient,original);
-  data.patient.initials='QA';plan=siteBridge('preview',p,data,{eye:'OD'});await siteBridge('apply',p,data,{eye:'OD',expected:plan.rows});assert.equal(document.querySelector('#initials').value,'QA');
-  assert.equal(siteBridge('preview',p,data,{eye:'OD',identityFallbacks:false}).rows.some(row=>row.key==='patient.initials'),false);
+  assert.equal(siteBridge('preview',p,data,{...options,identityFallbacks:false}).rows.some(row=>row.key==='patient.initials'),false);
+  data.patient.initials='QA';plan=siteBridge('preview',p,data,options);await siteBridge('apply',p,data,{...options,expected:plan.rows});assert.equal(document.querySelector('#initials').value,'QA');
+  assert.equal(siteBridge('preview',p,data,{...options,includeIdentifiers:false}).rows.some(row=>row.key==='patient.initials'),false);
 });
 
 test('Cooke maps IOLMaster 700 to Other and Argos to the exact per-eye native radio',t=>{

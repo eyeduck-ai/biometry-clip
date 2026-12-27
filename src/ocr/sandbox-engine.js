@@ -7,6 +7,9 @@ const query = new URLSearchParams(location.search);
 const channel = query.get('channel');
 const parentOrigin = query.get('parentOrigin');
 const packageOrigin = documentOrigin(location.href);
+// The calculator may load the resource, but only the packaged panel can host a job.
+const trustedParent = parent !== window && parentOrigin === packageOrigin &&
+  (location.protocol !== 'chrome-extension:' || location.ancestorOrigins[0] === packageOrigin);
 const expectedAssetBase = sandboxAssetBase(location.href);
 let running = false;
 
@@ -17,7 +20,7 @@ function respond(message) {
 }
 
 window.addEventListener('message', async event => {
-  if (event.source !== parent || !channel || parentOrigin !== packageOrigin || event.data?.channel !== channel || !matchesParentOrigin(event.origin, parentOrigin)) return;
+  if (!trustedParent || event.source !== parent || !channel || event.data?.channel !== channel || !matchesParentOrigin(event.origin, parentOrigin)) return;
   const message = event.data;
   if (message.type === 'biometry-ocr-ping') { respond({ type: 'biometry-ocr-ready' }); return; }
   if (message.type !== 'biometry-ocr-run' || typeof message.id !== 'string' || running) return;
@@ -29,7 +32,7 @@ window.addEventListener('message', async event => {
   running = true;
   let output,errorMessage;
   try {
-    respond({ type: 'biometry-ocr-progress', id: message.id, message: `正在載入本機 PP-OCRv6 ${message.model}…` });
+    respond({ type: 'biometry-ocr-progress', id: message.id, message: '正在準備本機辨識…' });
     const name = `PP-OCRv6_${message.model}`;
     const [result] = await predictWithDisposableModel(()=>PaddleOCR.create({
         worker: false,
@@ -40,8 +43,8 @@ window.addEventListener('message', async event => {
         ortOptions: { backend: 'wasm', wasmPaths: base.href, numThreads: 1, proxy: false },
     }),message.image,()=>respond({type:'biometry-ocr-progress',id:message.id,message:'正在本機辨識影像…'}));
     output=result.items;
-  } catch (error) {
-    errorMessage=`本機 OCR 失敗：${error instanceof Error ? error.message : '無法載入模型'}。可改用 Tiny、單頁辨識，或在設定選擇雲端服務。`;
+  } catch {
+    errorMessage='本機辨識失敗，請嘗試單頁辨識或檢查辨識設定。';
   } finally {
     running=false;
   }
@@ -49,4 +52,4 @@ window.addEventListener('message', async event => {
   respond({type:'biometry-ocr-result',id:message.id,...(errorMessage?{error:errorMessage}:{items:output??[]})});
 });
 
-if (channel && parentOrigin === packageOrigin) respond({ type: 'biometry-ocr-ready' });
+if (channel && trustedParent) respond({ type: 'biometry-ocr-ready' });

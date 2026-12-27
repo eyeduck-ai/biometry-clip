@@ -25,6 +25,7 @@ window.addEventListener('message',event=>{
   }
   if(message.type==='qa:storage-change')storageChanged.emit(message.changes,message.area);
   if(message.type==='qa:tabs-change')activated.emit({tabId:message.tabId,windowId:1});
+  if(message.type==='qa:open-settings')chrome.runtime.onMessage.emit({...message,type:'biometry:panel-settings'},{id:chrome.runtime.id,frameId:0,tab:{id:message.tabId}},()=>{});
 });
 function request(method,args=[]){return new Promise((resolve,reject)=>{
   const id=crypto.randomUUID(),timer=setTimeout(()=>{callbacks.delete(id);reject(new Error('合成 QA API 回應逾時。'));},15000);
@@ -32,7 +33,7 @@ function request(method,args=[]){return new Promise((resolve,reject)=>{
   parent.postMessage({type:'qa:request',qaChannel:channel,id,method,args},location.origin);
 });}
 window.chrome={
-  runtime:{id:'qa-only',getURL:path=>new URL(`/${path}`,location.origin).href,sendMessage:message=>request('runtime.sendMessage',[message])},
+  runtime:{id:'qa-only',onMessage:event(),getURL:path=>new URL(`/${path}`,location.origin).href,sendMessage:message=>request('runtime.sendMessage',[message])},
   storage:{
     local:{get:keys=>request('storage.local.get',[keys]),set:values=>request('storage.local.set',[values])},
     session:{get:keys=>request('storage.session.get',[keys]),set:values=>request('storage.session.set',[values])},
@@ -42,7 +43,6 @@ window.chrome={
     query:options=>request('tabs.query',[options]),get:id=>request('tabs.get',[id]),
     create:options=>request('tabs.create',[options]),update:(id,options)=>request('tabs.update',[id,options]),
     sendMessage:(id,message,options)=>request('tabs.sendMessage',[id,message,options]),
-    captureVisibleTab:()=>Promise.reject(new Error('此合成 QA 頁不擷取畫面。')),
     onActivated:activated,onUpdated:updated,onRemoved:removed,
   },
   scripting:{executeScript:details=>request('scripting.executeScript',[{target:details.target,args:details.args,files:details.files}])},

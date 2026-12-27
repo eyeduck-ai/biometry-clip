@@ -17,14 +17,13 @@ const scope = {caseToken:'case-1', revision:3, selection:patient};
 const row = {iolPower:'22.50', predictedRefraction:'0', highlighted:true};
 const group = {eye:'OS',formula:'PEARL-DGS',lensModel:'Synthetic',inputEcho:{al:'25.12'},rows:[row]};
 
-function fixture() {
-  const values = {}, calls = [];
-  let id = 0, url = form, documentId = 'form-document', session = scope, groups = [];
+function fixture({values = {}, history = createMemoryResultStore()} = {}) {
+  const calls = [];
+  let id = 0, url = form, documentId = 'form-document', session = scope, groups = [], imports = [];
   const tabs = new Map([
     [7, {id:7, status:'complete', url:form}],
     [8, {id:8, status:'complete', url:results, openerTabId:7}],
   ]);
-  const history = createMemoryResultStore();
   const mock = {
     runtime: {id:'clip', getManifest:()=>({version:'0.5.0'}), sendMessage:async () => {}},
     storage: {session: {
@@ -46,6 +45,7 @@ function fixture() {
   };
   const service = createResultService(mock, {
     readSession: async () => session,
+    readImports: async () => imports,
     readLibrary: async () => ({patients:[{id:'p1',measurements:[{id:'m1'}]}]}),
     history, newId: () => `id-${++id}`, now: () => date,
   });
@@ -60,9 +60,190 @@ function fixture() {
       tabs.get(7).url = next;
     },
     setGroups(value) {groups = value;},
+    setImports(...ids) {imports = ids.map(id => ({id}));},
+    setSession(value) {session = value;},
     switchCase() {session = {...scope,caseToken:'new-case',selection:{patientId:'unrelated'}};},
   };
 }
+
+const temporary = {...scope, selection: undefined, importId: 'temp-1'};
+const echo = {al:'25.12',k1:'43.2',k2:'44.1'};
+const matched = {...group, inputEcho: echo};
+const paste = (f, options = {}) => f.service.watchAfterPaste({
+  tabId: 7, documentId:'form-document', siteId:'solver-regular', eye:'OS', session:scope,
+  rows: [
+    ...Object.entries(echo).map(([key,value]) => ({key,value,eye:'OS',status:'filled'})),
+    {key:'patient.patientId',value:'PRIVATE',eye:'OS',status:'filled'},
+    {key:'acd',value:'3.21',eye:'OS',status:'rejected'},
+  ], ...options,
+});
+function observe(f, groups, tabId = 7) {
+  const {nonce} = f.values['biometryResultWatch:' + tabId];
+  const sample = {...f.sample(groups),observedForm:{}};
+  return f.request('observed',{nonce,sample},f.page({tab:{id:tabId}}));
+}
+
+test('paste watch binds only the applied eye and values, not a subsequent editor selection', async () => {
+  const f = fixture();
+  assert.equal((await f.service.beforePaste(7)).watching,false);
+  assert.equal(f.calls.length,0);
+  await assert.rejects(paste(f,{documentId:'wrong'}),{code:'RESULT_DOCUMENT'});
+  assert.equal((await paste(f,{rows:[{key:'patient.name',status:'filled',value:'PRIVATE'}]})).watching,false);
+  assert.equal((await paste(f)).watching,true);
+  assert.doesNotMatch(JSON.stringify(f.values),/PRIVATE|3\.21/);
+  assert.doesNotMatch(JSON.stringify(f.calls),/case-1|p1|25\.12/);
+  assert.equal(f.calls.at(-1).request.captureExisting,false);
+  f.switchCase();
+  await observe(f,[matched]);
+  const [confirmed] = (await f.request('list',{filter:{...patient,status:'confirmed'}})).runs;
+  assert.deepEqual(confirmed.association,{...patient,status:'confirmed',automatic:true});
+  assert.deepEqual(confirmed.pastedForm,{OD:{},OS:echo});
+  assert.equal(confirmed.pastedEye,'OS');
+  assert.equal((await f.request('list',{filter:{...patient,measurementId:'m2'}})).runs.length,0);
+  await observe(f,[group]);
+  assert.equal((await f.request('list',{filter:{...patient,status:'pending'}})).runs.length,1);
+  f.setGroups([matched]);
+  const manual = (await f.request('capture')).run;
+  assert.deepEqual(manual.association,{...patient,status:'pending'});
+  await f.service.beforePaste(7);
+  assert.equal((await f.request('status')).watching,false);
+});
+
+test('mixed eyes, contradictory echoes and changed pre-calculation values never auto-link', async () => {
+  const f = fixture();
+  await paste(f);
+  await observe(f,[matched,{...matched,eye:'OD'}]);
+  await observe(f,[{...matched,inputEcho:{...echo,k1:'43.3'}}]);
+  await observe(f,[{...matched,eye:null}]);
+  await observe(f,[matched,group]);
+  const {nonce} = f.values['biometryResultWatch:7'];
+  await f.request('form-before',{nonce,sample:f.sample([])},f.page());
+  await observe(f,[matched]);
+  assert.equal((await f.request('list',{filter:{status:'unlinked'}})).runs.length,3);
+  assert.equal((await f.request('list',{filter:{status:'pending'}})).runs.length,2);
+  assert.equal((await f.request('list',{filter:{status:'confirmed'}})).runs.length,0);
+});
+
+test('bilateral watches verify each eye separately including shared inputs', async () => {
+  const f = fixture();
+  const right = {al:'23.50', k1:'41.20', k2:'42.00'};
+  const rows = Object.entries({OD:right, OS:echo}).flatMap(([eye, values]) =>
+    Object.entries(values).map(([key,value]) => ({eye,key,value,status:'filled'})));
+  rows.push({eye:'shared',sourceEyes:['OD','OS'],key:'target',value:'0',status:'filled'});
+  await paste(f,{eye:'OU',rows});
+  const od = {...group,eye:'OD',inputEcho:right,targetRefraction:'0.00'};
+  await observe(f,[od,matched]);
+  await observe(f,[{...od,targetRefraction:'-1.00'},matched]);
+  const [confirmed] = (await f.request('list',{filter:{status:'confirmed'}})).runs;
+  assert.equal(confirmed.pastedForm.OD.target,'0');
+  assert.equal(confirmed.pastedForm.OS.target,'0');
+  assert.equal((await f.request('list',{filter:{status:'unlinked'}})).runs.length,1);
+});
+
+test('explicit tab watcher stays active through new pastes but drops the previous identity', async () => {
+  const f = fixture();
+  await f.request('watch',{enabled:true});
+  assert.equal((await f.service.beforePaste(7)).watching,true);
+  await observe(f,[group]);
+  assert.equal((await f.request('list')).runs[0].association.status,'unlinked');
+  await paste(f,{manual:true});
+  await observe(f,[matched]);
+  assert.equal((await f.request('list')).runs[0].association.status,'confirmed');
+  assert.equal((await f.service.beforePaste(7)).watching,true);
+  assert.equal((await f.request('status')).watching,true);
+});
+
+test('temporary manual links can be confirmed, transferred to saved exams or detached on removal', async () => {
+  const f = fixture();
+  f.setImports('temp-1','temp-2');
+  f.setSession(temporary);
+  f.setGroups([matched]);
+  const {run} = await f.request('capture');
+  const active = {status:'pending',importId:'temp-1',patientId:'',measurementId:''};
+  assert.deepEqual(run.association,active);
+  const confirmation = {id:run.id,caseToken:temporary.caseToken,revision:temporary.revision};
+  await f.request('confirm-association',confirmation);
+  await f.request('choices',{id:run.id,choices:[{groupIndex:0,rowIndex:0}]});
+  assert.equal((await f.request('list',{filter:{importId:'temp-1',status:'confirmed'}})).runs.length,1);
+  f.setSession({...temporary,importId:'temp-2'});
+  const second = (await f.request('capture')).run;
+  f.setImports('temp-2');
+  await f.service.remapImports(['temp-1'],{patientId:'p1',measurementIds:['m1']});
+  const saved = await f.history.get(run.id);
+  assert.deepEqual(saved.association,{...patient,status:'confirmed'});
+  assert.deepEqual(saved.choices,[{groupIndex:0,rowIndex:0}]);
+  await f.service.remapImports(['temp-2']);
+  f.setImports();
+  assert.equal((await f.history.get(second.id)).association.status,'unlinked');
+  await assert.rejects(f.request('confirm-association',confirmation),{code:'RESULT_SELECTION'});
+  assert.equal((await f.request('list',{filter:{status:'unlinked'}})).runs.length,1);
+});
+
+test('archive updates in-flight runs, old paste watches and result tabs opened from them', async () => {
+  const f = fixture();
+  f.setImports('temp-1');
+  await paste(f,{session:temporary});
+  f.switchCase();
+  const observed = observe(f,[matched]);
+  const archive = f.service.remapImports(['temp-2','temp-1'],{patientId:'p1',measurementIds:['m2','m1']});
+  await Promise.all([observed,archive]);
+  f.setImports();
+  f.navigate(results);
+  await f.service.reconnect(7,{status:'complete'},f.tabs.get(7));
+  await f.service.reconnect(8,{status:'complete'},f.tabs.get(8));
+  await observe(f,[matched]);
+  await observe(f,[matched],8);
+  const {runs} = await f.history.list();
+  assert.equal(runs.length,3);
+  for (const run of runs) assert.deepEqual(run.association,{...patient,status:'confirmed',automatic:true});
+  assert.equal((await f.request('list',{filter:{importId:'temp-1'}})).runs.length,0);
+});
+
+test('a removed temporary exam stays unlinked if its old watch later captures matching values', async () => {
+  const f = fixture();
+  f.setImports('temp-1');
+  await paste(f,{session:temporary});
+  await observe(f,[matched]);
+  f.setImports();
+  await f.service.remapImports(['temp-1']);
+  await observe(f,[{...matched,rows:[{...row,iolPower:'22.00'}]}]);
+  const {runs} = await f.history.list();
+  assert.equal(runs.length,2);
+  for (const run of runs) assert.deepEqual(run.association,{status:'unlinked',patientId:'',measurementId:''});
+});
+
+test('expired imports are unlinked before pagination and can be manually reassigned', async () => {
+  const f = fixture();
+  f.setSession(temporary);
+  f.setImports('temp-1');
+  f.setGroups([matched]);
+  const {run} = await f.request('capture');
+  await f.request('capture');
+  const restarted = fixture({history:f.history});
+  const first = await restarted.request('list',{filter:{status:'unlinked'},pageSize:1});
+  assert.ok(first.cursor);
+  assert.deepEqual(first.runs[0].association,{status:'unlinked',patientId:'',measurementId:''});
+  assert.equal((await restarted.request('list',{filter:{importId:'temp-1'}})).runs.length,0);
+  const linked = await restarted.request('confirm-association',{id:run.id,caseToken:scope.caseToken,revision:scope.revision});
+  assert.deepEqual(linked.association,{...patient,status:'confirmed'});
+});
+
+test('a failed archive migration reports a warning and a same-session retry preserves the correct link', async () => {
+  const f = fixture();
+  f.setSession(temporary);
+  f.setImports('temp-1');
+  f.setGroups([matched]);
+  const {run} = await f.request('capture');
+  const remap = f.history.remapImports;
+  f.history.remapImports = async () => {throw new Error('quota');};
+  const archive = () => f.service.remapImports(['temp-1'],{patientId:'p1',measurementIds:['m1']});
+  await assert.rejects(archive(),{code:'RESULT_REMAP'});
+  const restarted = fixture({values:f.values,history:f.history});
+  assert.equal((await restarted.request('list',{filter:patient})).runs.length,1);
+  f.history.remapImports = remap;
+  await archive();
+  assert.deepEqual((await f.history.get(run.id)).association,{...patient,status:'pending'});
+});
 
 test('result route aliases never authorize the calculator fill bridge', () => {
   assert.equal(matchResultSite(results).id, 'solver-regular');

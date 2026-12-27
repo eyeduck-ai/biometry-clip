@@ -112,7 +112,7 @@ export function importParserDocument(document) {
     fail('PARSER_EMPTY', 'biometry-parser JSON 沒有可匯入的眼部測量值。');
   }
   const warnings = [];
-  if (unverifiedFields.size) warnings.push('請核對並選取要匯入的未驗證候選值。');
+  if (unverifiedFields.size) warnings.push('來源含未驗證候選值，已保留原始狀態。');
   if (skipped.length) warnings.push(`已略過衝突、單位不符或無效欄位：${skipped.join('、')}`);
   if (Array.isArray(document.iol_calculations) && document.iol_calculations.length) {
     warnings.push('IOL 計算表保留在原始 JSON。');

@@ -17,22 +17,30 @@ When building from source, select the generated `dist` folder instead. Keep the 
 
 ## Transfer measurements between calculators
 
-1. Use **Copy site** on a supported calculator with completed inputs, enter values in **Data**, or use **Import** to recognize a PDF, image, or pasted screenshot. **Import** also accepts structured JSON from Biometry-Clip and biometry-parser.
-2. Review the **OD** and **OS** values and each eye's Toric, KC, and LVC settings. With a VGHKS-bot batch export, select and save multiple reports under one patient. **Patients** lets you load each measurement separately.
-3. Open another [supported calculator](docs/supported-sites.md) from **Sites** or in your own tab. Choose **Paste OD**, **Paste OS**, or **Paste OD+OS** where the site supports bilateral entry. The extension fills the corresponding fields and selects the requested eye on supported single-eye forms. Lens selection transfers when the mapping is unambiguous. You can opt in to transferring IOL constants.
+1. In **Data**, press **Ctrl+V** outside a field to paste a JSON measurement or screenshot. Under **Import data**, use **Choose files** for PDFs, images or JSON and **Paste data** for screenshots or JSON. You can also drop files onto the panel or choose **Read site** on a completed form. A single Biometry-Clip case, biometry-parser result or VGHKS-bot report opens as a new measurement. Check OCR fields against the PDF or image. Open the gear in the header for settings.
+2. Check the active patient and exam date. Edit **OD (right)** and **OS (left)** side by side, with separate Toric, KC, LVC and lens settings. Editing either column preserves your manual **Site eye** selection. For a VGHKS-bot batch, select reports and choose **Use for this session**. The first selected report opens. Click the patient bar at the top to switch reports under **Session imports**.
+3. Open another [supported calculator](docs/supported-sites.md) from **Sites** or in your own tab. Check the eye shown on **Paste OD**, **Paste OS**, or **Paste OD+OS**. On bilateral forms, a temporary or saved measurement with values for only one eye defaults to that eye. On supported single-eye forms, the extension selects the requested eye. Lens selection transfers when the mapping is unambiguous. You can opt in to transferring IOL constants.
 4. Handle any terms prompt or reCAPTCHA yourself when it appears. Check the fields and run the calculation on the website.
 
 [Measurement transfer guide](docs/user-guide.md#cross-site-measurements)
 
 ## Save and export calculator results
 
-1. In **Results**, choose the calculator tab. Select **Watch this tab** before calculating for automatic capture, or **Capture current results** after the website displays its results.
-2. Open the saved record to review the available eye, formula, IOL candidates, predicted refraction, and Toric fields. You can confirm a link to a patient and measurement and annotate the candidates you considered.
-3. Filter by website, patient, or eye and use **Export current filter**. JSON keeps the nested calculation records, and CSV contains one row per candidate.
+1. Optionally enable **Auto-capture after paste** under **Data → Options**. It defaults to off and is shared for the Chrome session. Paste, then calculate on the original site. In **Results** you can also watch a tab or capture the displayed results manually.
+2. In **Current exam**, confirm result links and choose an eye and lens. **All powers** opens by default and marks each formula’s predicted postoperative SE closest to its target, including ties.
+3. **Compare exams** opens **Target summary** for saved and temporary exams with the same patient ID. Each formula shows the IOL power and SE when one prediction is closest to the target. Click a power for **By power**, a formula name for **By formula**, or an SE for the source record. Click **Summary** to return. **Measurements** shows **Kavg** above K1 and K2. Dimming and folding leave statistics unchanged. To exclude a date, uncheck it in **Select exams**.
+4. In **All records**, filter by link status, website, patient or eye and use **Export current filter**. JSON keeps the nested calculation records, and CSV contains one row per candidate.
 
 [Result capture, export format, and verification](docs/calculation-results.md)
 
-On a supported calculator, the toolbar icon opens a draggable, resizable floating panel. Elsewhere it opens a wider workbench. English is the default, and the header language button switches to Traditional Chinese.
+On a supported calculator, the toolbar icon opens a draggable, resizable floating panel. Collapse it to see the patient ID, exam date, and **Paste** button with the selected eye. Elsewhere the icon opens a wider workbench. English is the default, and the header language button switches to Traditional Chinese.
+
+## Switch patients and manage records
+
+Click the patient bar to choose from **Session imports** or **Recently used**. Search by patient ID or name across all temporary and saved records. For a patient with several exams, select the exam you need. Browsing the list leaves the current selection unchanged. Switching patients updates the shared draft across tabs and windows in the same Chrome profile. Each panel keeps its own target and eye selection. Website fields change only when you click **Paste**.
+
+- **Manage → Temporary records** keeps each imported measurement and its edits separate. Select measurements for one patient and click **Save to patient** to file them together.
+- **Manage → Saved** lets you add patients and measurements, edit or duplicate records, and delete entries. Use **Backup** to import or export saved records. After editing a saved measurement, click **Save changes** and choose **Save as new** or **Update original**.
 
 ## PDF and image recognition
 
@@ -44,7 +52,9 @@ The principal report family tested is **ZEISS IOLMaster 700**: a native-text PDF
 
 ## Data and optional cloud services
 
-The working draft uses Chrome session storage. The patient library, preferences, and API credentials use local extension storage, which is **not encrypted**. Local OCR needs no cloud account. Gemini and official PaddleOCR APIs are optional; settings include application instructions and require only a key/token and model choice in normal mode. Actual cloud image requests require upload confirmation. A readable native PDF does not get uploaded merely because a cloud provider is selected.
+Chrome session storage keeps temporary records available after you close the panel. Restarting Chrome or reloading, updating, or disabling the extension can clear them. Save any records you want to keep before ending the session. The saved library, preferences, and API credentials use **unencrypted local extension storage**.
+
+Local OCR needs no cloud account. Gemini and official PaddleOCR APIs are optional. Settings include application instructions and require only a key/token and model choice in normal mode. Actual cloud image requests require upload confirmation. A readable native PDF does not get uploaded merely because a cloud provider is selected.
 
 Case/library backups use `biometry-clipboard` **1.3** or **1.4** when they include a report summary. Imports support 1.0–1.4. Use the measurement export to share a case with the Python kit, and the **Results** export to archive local calculation history. [Backup schema](docs/interchange.md) · [biometry-parser exchange](docs/parser-exchange.md) · [Calculation result schema](schemas/biometry-calculation-runs.schema.json)
 

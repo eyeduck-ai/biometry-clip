@@ -8,6 +8,7 @@ const documentFor=options=>new JSDOM(reviewMarkup(options)).window.document;
 test('review keeps OD and OS in independent paired columns with one editable control per detected value',()=>{
   const doc=documentFor({rows:[{eye:'OS',key:'k1Axis',value:'87'},{eye:'OD',key:'al',value:'23.40'},{eye:'OS',key:'al',value:'24.80'},{eye:'OD',key:'wtw',value:'11.8'}]});
   const od=doc.querySelector('[data-review-eye-column="OD"]'),os=doc.querySelector('[data-review-eye-column="OS"]');
+  assert.equal(doc.querySelector('.review-source-panel'),null);
   assert.equal(od.querySelector('h4').textContent,'OD');assert.equal(os.querySelector('h4').textContent,'OS');
   assert.equal(od.querySelector('[data-review-key="al"] input[data-candidate-value]').value,'23.40');
   assert.equal(os.querySelector('[data-review-key="al"] input[data-candidate-value]').value,'24.80');

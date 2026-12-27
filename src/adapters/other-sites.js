@@ -209,6 +209,7 @@ export const OTHER_SITES = [
     ...verified,
     id: 'solver-toric', name: 'PEARL-DGS · Toric', host: 'iolsolver.com',
     url: 'https://iolsolver.com/toric', path: '/toric', category: 'toric', eyeMode: 'single',
+    lockedPatientId:{label:'Patient ID / Name'},
     eyeIndicators:{OD:{selector:'.iol-right-v-sheet > h2',text:'OD'},OS:{selector:'.iol-left-v-sheet > h2',text:'OS'}},
     prerequisite:{selectors:['form .ghost p.text-center.text-h6.text-sm-h5'],messages:['Please first complete a spherical IOL calculation','Then select an "IOL Power" value'],entrySiteId:'solver-regular'},
     verification: 'Live Toric DOM reached through a normal spherical calculation using an explicitly labeled synthetic software test; no real patient data, no Toric calculation submitted.',

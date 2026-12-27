@@ -81,7 +81,7 @@ function savedPatientIds(entry) {
 
 function duplicateSourceKey(measurement) {
   if(!measurement.report?.source_sha256)return '';
-  return JSON.stringify([measurement.source,measurement.measuredAt,measurement.eyes,measurement.report]);
+  return JSON.stringify([measurement.source,measurement.measuredAt,measurement.patient,measurement.eyes,measurement.report]);
 }
 
 function allocateImportId(reserved,newId) {
@@ -215,22 +215,28 @@ export function createLibraryStore(storage,{newId=()=>crypto.randomUUID(),now=()
         destination={id:allocateImportId(reserved,newId),patient:identitySnapshot,createdAt:at,updatedAt:at,measurements:[]};
         next.patients.push(destination);
       }
-      const duplicates=new Set(destination.measurements.map(duplicateSourceKey).filter(Boolean));
+      // Keep an input-to-snapshot mapping so filing the current temporary
+      // report selects that exact measurement, even if it was a duplicate.
+      const duplicates=new Map(destination.measurements.map(item=>[duplicateSourceKey(item),item.id]));
+      const measurementIds=[];
       let importedCount=0,skippedDuplicateCount=0;
       for(const measurement of incoming){
-        const key=duplicateSourceKey(measurement);
-        if(key&&duplicates.has(key)){skippedDuplicateCount++;continue;}
-        if(key)duplicates.add(key);
         const snapshot={...destination.patient};
         for(const field of PATIENT_FIELDS)if(measurement.patient[field].trim())snapshot[field]=measurement.patient[field];
         snapshot.patientId=text(snapshot.patientId)||sourceId;
-        destination.measurements.push({...measurement,patient:snapshot,id:allocateImportId(reserved,newId),createdAt:at,updatedAt:at});
+        const key=duplicateSourceKey({...measurement,patient:snapshot});
+        if(key&&duplicates.has(key)){measurementIds.push(duplicates.get(key));skippedDuplicateCount++;continue;}
+        const id=allocateImportId(reserved,newId);
+        measurementIds.push(id);
+        if(key)duplicates.set(key,id);
+        destination.measurements.push({...measurement,patient:snapshot,id,createdAt:at,updatedAt:at});
         importedCount++;
       }
-      if(!importedCount)return {library:copy(current),patientId:destination.id,importedCount,skippedDuplicateCount};
+      const result={patientId:destination.id,measurementIds,importedCount,skippedDuplicateCount};
+      if(!importedCount)return {library:copy(current),...result};
       destination.updatedAt=at;
       next.revision++;
-      return {library:await commit(next),patientId:destination.id,importedCount,skippedDuplicateCount};
+      return {library:await commit(next),...result};
     }),
     saveMeasurement:({patientId,measurementId,label,measuredAt,source,data,expectedLibraryRevision})=>serialize(async current=>{
       guard(current,expectedLibraryRevision);const next=copy(current),patient=patientIn(next,patientId),at=now();
@@ -265,7 +271,14 @@ export function createLibraryService(library,session) {
   return {
     read:()=>library.read(),
     importPatients:(patients,expectedRevision)=>library.importPatients(patients,expectedRevision),
-    importMeasurements:options=>library.importMeasurements(options),
+    importMeasurements:options=>{
+      if(!Object.hasOwn(options,'importIds'))return library.importMeasurements(options);
+      const {importIds:ids,caseToken,revision,clientId,patient,patientId,expectedLibraryRevision}=options;
+      return session.archiveImports({ids,caseToken,revision,clientId},entries=>library.importMeasurements({
+        patient,patientId,expectedLibraryRevision,
+        measurements:entries.map(({label,measuredAt,source,data})=>({label,measuredAt,source,data})),
+      }));
+    },
     createPatient:(patient,expectedLibraryRevision)=>library.createPatient(patient,expectedLibraryRevision),
     updatePatient:(patientId,patient,expectedLibraryRevision)=>library.updatePatient(patientId,patient,expectedLibraryRevision),
     editPatient:options=>session.reconcileAfter(options.caseToken,options.revision,async current=>{

@@ -61,21 +61,23 @@ test('source rejects a different eye, absent or ambiguous selection, placeholder
 test('source picker retains original inventory indexes, filters eye/placeholder/geometry, and never defaults to Rx',()=>{
   const primary=source(),implanted=source({siteId:'barrett-rx',role:'implanted'}),exchange=source({siteId:'barrett-rx',role:'exchange',eye:'shared'});
   const inventory={snapshots:[source({eye:'OS'}),primary,source({role:'manufacturer'}),implanted,source({selected:null}),exchange,source({selected:{value:'Standard',label:'Standard',kind:'geometry'},options:[]})]};
-  const d=doc({eye:'OD',inventory,catalog:{entries:[]}}),picker=d.querySelector('#lens-source-picker');
+  const d=doc({inventory,catalog:{entries:[]}}),picker=d.querySelector('#lens-source-picker-OD');
   assert.deepEqual([...picker.options].map(option=>option.value),['','1','3','5']);assert.equal(picker.value,'');
+  const other=d.querySelector('#lens-source-picker-OS');
+  assert.deepEqual([...other.options].map(option=>option.value),['','0','5']);assert.equal(other.value,'');
   assert.match(picker.options[2].textContent,/已植入晶體/);assert.match(picker.options[3].textContent,/共用.*換片晶體/);
-  assert.equal(doc({inventory:{snapshots:[source({selected:null})]}}).querySelector('#lens-source-picker').disabled,true);
+  assert.equal(doc({inventory:{snapshots:[source({selected:null})]}}).querySelector('#lens-source-picker-OD').disabled,true);
 });
 
 test('canonical picker prioritizes models, caps at 100, and preserves a selected ID during search',()=>{
   const all=[entry({id:'group',kind:'group'}),...Array.from({length:105},(_,index)=>entry({id:`model-${index}`,modelCode:`MODEL-${index}`}))];
-  const d=doc({eye:'OD',catalog:{entries:all},data:{eyes:{OD:{iolCatalogId:'group'}}}}),picker=d.querySelector('#lens-picker');
+  const d=doc({catalog:{entries:all},data:{eyes:{OD:{iolCatalogId:'group'}}}}),picker=d.querySelector('#lens-picker-OD');
   assert.equal(picker.options.length,101);assert.equal(picker.value,'group');assert.equal(picker.options[2].value,'model-0');
-  const searched=doc({eye:'OD',catalog:{entries:all},search:'model-104',data:{eyes:{OD:{iolCatalogId:'group'}}}});
-  assert.deepEqual([...searched.querySelector('#lens-picker').options].map(option=>option.value),['','group','model-104']);
+  const searched=doc({catalog:{entries:all},search:'model-104',data:{eyes:{OD:{iolCatalogId:'group'}}}});
+  assert.deepEqual([...searched.querySelector('#lens-picker-OD').options].map(option=>option.value),['','group','model-104']);
   assert.equal(searched.querySelector('#lens-section').open,true);
-  assert.equal(doc({catalog:{entries:[entry()]},search:'alcon'}).querySelector('#lens-picker').options.length,2);
-  assert.equal(doc({catalog:{entries:[entry()]},search:'acrysof'}).querySelector('#lens-picker').options.length,2);
+  assert.equal(doc({catalog:{entries:[entry()]},search:'alcon'}).querySelector('#lens-picker-OD').options.length,2);
+  assert.equal(doc({catalog:{entries:[entry()]},search:'acrysof'}).querySelector('#lens-picker-OD').options.length,2);
 });
 
 test('unknown current IDs stay visible and all report/catalog/search text is escaped',()=>{
@@ -83,7 +85,7 @@ test('unknown current IDs stay visible and all report/catalog/search text is esc
   const data={eyes:{OD:{iolCatalogId:'old-id',iolSourceLabel:injection}}},catalog={entries:[entry({id:injection,name:injection})]};
   const d=doc({data,catalog,search:injection});
   assert.equal(d.querySelectorAll('img,script').length,0);assert.equal(d.querySelector('#lens-search').value,injection);
-  assert.equal(d.querySelector('#lens-picker').value,'old-id');assert.match(d.querySelector('summary').textContent,/img src=x/);
+  assert.equal(d.querySelector('#lens-picker-OD').value,'old-id');assert.match(d.querySelector('summary').textContent,/img src=x/);
   assert.equal(d.querySelector('[data-action="clear-lens"]').type,'button');
   for(const control of d.querySelectorAll('input,select'))assert.ok(d.querySelector(`label[for="${control.id}"]`));
 });
@@ -98,7 +100,7 @@ test('zero-valued real model is accepted and rendering/patching never mutates in
 test('a canonical-only saved choice has a visible summary and explicit expansion is retained',()=>{
   const value=entry(),d=doc({catalog:{entries:[value]},data:{eyes:{OD:{iolCatalogId:value.id}}},open:true});
   assert.match(d.querySelector('summary').textContent,/Alcon.*AcrySof IQ.*SN60WF/);
-  assert.equal(d.querySelector('#lens-picker').value,value.id);
+  assert.equal(d.querySelector('#lens-picker-OD').value,value.id);
   assert.equal(d.querySelector('#lens-section').open,true);
   assert.equal(doc({catalog:{entries:[value]},search:'SN60WF',open:false}).querySelector('#lens-section').open,false);
 });
@@ -110,10 +112,10 @@ test('search refresh preserves the focused input, composition state, selection a
   updateLensControls(section,{catalog:{entries:[value]},search:'SN'});
   assert.equal(d.querySelector('#lens-search'),field);
   assert.equal(d.activeElement,field);assert.equal(field.value,'SN');assert.equal(field.selectionStart,1);
-  assert.equal(section.open,true);assert.equal(d.querySelector('#lens-picker').options.length,2);
-  assert.equal(d.querySelector('#lens-picker').value,'');
+  assert.equal(section.open,true);assert.equal(d.querySelector('#lens-picker-OD').options.length,2);
+  assert.equal(d.querySelector('#lens-picker-OD').value,'');
   updateLensControls(section,{catalog:{entries:[value]},search:'無此晶體'});
-  assert.equal(d.querySelector('#lens-search'),field);assert.equal(d.querySelector('#lens-picker').options.length,1);
+  assert.equal(d.querySelector('#lens-search'),field);assert.equal(d.querySelector('#lens-picker-OD').options.length,1);
   assert.equal(d.querySelector('[data-lens-count]').textContent,'0 項');
 });
 
@@ -121,12 +123,51 @@ test('refreshing multiple search results never auto-selects a model, group or so
   const model=entry(),group=entry({id:'group:alcon:sn60wf',kind:'group'}),inventory={snapshots:[source(),source({siteId:'barrett-rx',role:'exchange',eye:'shared'})]};
   const d=doc({catalog:{entries:[model,group]},inventory,open:true}),section=d.querySelector('#lens-section');
   updateLensControls(section,{catalog:{entries:[model,group]},inventory,search:'SN60WF'});
-  assert.equal(d.querySelector('#lens-picker').options.length,3);
-  assert.equal(d.querySelector('#lens-picker').value,'');
-  assert.equal(d.querySelector('#lens-source-picker').value,'');
-  assert.equal(d.querySelector('#lens-picker').selectedIndex,0);
+  assert.equal(d.querySelector('#lens-picker-OD').options.length,3);
+  assert.equal(d.querySelector('#lens-picker-OD').value,'');
+  assert.equal(d.querySelector('#lens-source-picker-OD').value,'');
+  assert.equal(d.querySelector('#lens-picker-OD').selectedIndex,0);
   assert.match(d.querySelector('#lens-section summary').textContent,/尚未選擇/);
   updateLensControls(section,{catalog:{entries:[model,group]},inventory,search:'SN60WF',data:{eyes:{OD:{iolCatalogId:model.id}}}});
-  assert.equal(d.querySelector('#lens-picker').value,model.id);
-  assert.equal(d.querySelector('#lens-source-picker').value,'');
+  assert.equal(d.querySelector('#lens-picker-OD').value,model.id);
+  assert.equal(d.querySelector('#lens-source-picker-OD').value,'');
+});
+
+test('one shared search keeps distinct OD and OS choices, source controls and clear actions',()=>{
+  const od=entry(),os=entry({id:'os-model',name:'Left model',modelCode:'OS1',aliases:[alias({controlId:'OS.model'})]});
+  const catalog={entries:[od,os]},data={eyes:{OD:{iolCatalogId:od.id},OS:{iolCatalogId:os.id}}};
+  const d=doc({catalog,data,inventory:{snapshots:[source()]}}),section=d.querySelector('#lens-section');
+  assert.equal(d.querySelectorAll('#lens-search').length,1);
+  const ids=[...d.querySelectorAll('[id]')].map(el=>el.id);
+  assert.equal(new Set(ids).size,ids.length);
+  for(const eye of ['OD','OS']){
+    const controls=section.querySelectorAll(`[data-side="${eye}"]`);
+    assert.equal(controls.length,3);
+    for(const control of controls){
+      const label=control.getAttribute('aria-labelledby').split(' ').map(id=>d.getElementById(id).textContent).join(' ');
+      assert.ok(label.startsWith(eye));
+    }
+    assert.equal(section.querySelector(`[data-action="clear-lens"][data-side="${eye}"]`).hidden,false);
+  }
+  assert.match(section.querySelector('summary').textContent,/OD.*AcrySof.*OS.*Left model/);
+  assert.equal(d.querySelector('#lens-source-picker-OD').closest('label').hidden,false);
+  assert.equal(d.querySelector('#lens-source-picker-OS').closest('label').hidden,true);
+
+  updateLensControls(section,{catalog,data,search:'absent',inventory:{snapshots:[source({eye:'OS',controlId:'OS.model'})]}});
+  for(const [eye,model] of [['OD',od],['OS',os]]){
+    const picker=d.querySelector(`#lens-picker-${eye}`),sourcePicker=d.querySelector(`#lens-source-picker-${eye}`);
+    assert.deepEqual([...picker.options].map(option=>option.value),['',model.id]);
+    assert.equal(picker.value,model.id);
+    assert.equal(sourcePicker.value,'');
+    assert.equal(sourcePicker.disabled,eye==='OD');
+    assert.equal(sourcePicker.closest('label').hidden,sourcePicker.disabled);
+  }
+
+  updateLensControls(section,{catalog,data:{eyes:{OS:data.eyes.OS}}});
+  assert.equal(d.querySelector('#lens-picker-OD').value,'');
+  assert.equal(d.querySelector('#lens-picker-OS').value,os.id);
+  assert.equal(section.querySelector('[data-action="clear-lens"][data-side="OD"]').hidden,true);
+  assert.equal(section.querySelector('[data-action="clear-lens"][data-side="OS"]').hidden,false);
+  assert.doesNotMatch(section.querySelector('summary').textContent,/OD|AcrySof/);
+  assert.match(section.querySelector('summary').textContent,/OS.*Left model/);
 });

@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {JSDOM} from 'jsdom';
 import {reportSummaryMarkup} from '../src/report-ui.js';
-import {libraryMarkup,libraryPicker} from '../src/library-ui.js';
+import {libraryMarkup} from '../src/library-ui.js';
+import {recordChoices} from '../src/record-picker.js';
 import {localize} from '../src/i18n.js';
 
 const field=(value,unit)=>({candidate_value:value,unit,status:'unverified',data_status:'present',verification_status:'unverified'});
@@ -33,9 +34,13 @@ test('batch-imported report dates display as calendar dates in the library and p
   const measurement={id:'m1',label:'Synthetic',measuredAt:'2026-11-17T00:00:00.000Z',source:'VGHKS-bot · p.2,3',eyes:{OD:{},OS:{}},report:report()};
   const library={patients:[{id:'synthetic',patient:{patientId:'SYNTHETIC'},measurements:[measurement]}]};
   const selection={patientId:'synthetic',measurementId:'m1'};
-  const dom=new JSDOM(libraryMarkup(library,selection)+libraryPicker(library,selection));
+  const dom=new JSDOM(libraryMarkup(library,selection)+`<div id="picker">${recordChoices([],library,{selection})}</div>`);
   const doc=dom.window.document;
   assert.equal(doc.querySelector('.measurement-record time').textContent,'2026-11-17');
-  assert.equal(doc.querySelector('#measurement-picker option[value="m1"]').textContent,'Synthetic · 2026-11-17');
+  const choice=doc.querySelector('#picker [data-load-measurement="m1"]');
+  assert.equal(choice.querySelector('.choice-date').textContent,'2026-11-17');
+  assert.match(choice.title,/#M1 · Synthetic/);
+  assert.doesNotMatch(choice.textContent,/#M1/);
+  assert.match(doc.querySelector('.measurement-description').textContent,/#M1/);
   dom.window.close();
 });

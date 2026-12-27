@@ -4,7 +4,7 @@ import {createTabTransfer} from '../src/tab-transfer.js';
 import {emptyCase} from '../src/model.js';
 import {SITES} from '../src/sites.js';
 
-function fixture({siteId='barrett-universal',eye='',canSelectEye=true,interrupted=false,onSleep=()=>{},displayState,displayPostback=false,displayResetEye=false,displayInterrupted=false,refuseDisplay=false}={}) {
+function fixture({results,siteId='barrett-universal',eye='',canSelectEye=true,interrupted=false,onSleep=()=>{},displayState,displayPostback=false,displayResetEye=false,displayInterrupted=false,refuseDisplay=false}={}) {
   const profile=SITES.find(site=>site.id===siteId),data=emptyCase();data.eyes.OD.al='23.45';data.eyes.OS.al='24.10';
   let time=0,selected=eye,documentId='before',pending=false,pendingDisplay=false,display=displayState&&structuredClone(displayState);
   const calls=[],listeners=new Set(),tab={id:42,url:profile.url,status:'complete'},session={caseToken:'case-1',revision:3,data};
@@ -30,14 +30,65 @@ function fixture({siteId='barrett-universal',eye='',canSelectEye=true,interrupte
     if(action==='apply')result.rows=[{...options.expected[0],status:'filled'}];
     return [{frameId:0,documentId,result}];
   }}};
-  const engine=createTabTransfer(chromeApi,{readSession:async()=>structuredClone(session),now:()=>time,sleep:async ms=>{time+=ms;if(pending){selected=pending;pending=false;documentId='after';emit('complete');}if(pendingDisplay){display.value=pendingDisplay;pendingDisplay=false;documentId='display-after';if(displayResetEye)selected='';emit('complete');}await onSleep({tab,session,calls});}});
+  const engine=createTabTransfer(chromeApi,{results,readSession:async()=>structuredClone(session),now:()=>time,sleep:async ms=>{time+=ms;if(pending){selected=pending;pending=false;documentId='after';emit('complete');}if(pendingDisplay){display.value=pendingDisplay;pendingDisplay=false;documentId='display-after';if(displayResetEye)selected='';emit('complete');}await onSleep({tab,session,calls});}});
   return {engine,calls,session,data,tab,listeners};
 }
+
+test('a watch belongs to the exact successful paste and does not expose its session metadata to the site',async()=>{
+  const events=[];
+  const f=fixture({results:{
+    beforePaste:async id=>{events.push(id);return {watching:false};},
+    watchAfterPaste:async request=>{events.push(request);return {watching:true};},
+  }});
+  f.session.importId='example-import';
+  const options={eye:'OS',caseToken:'case-1',revision:3};
+  await f.engine.quickFill(42,f.data,options);
+  assert.deepEqual(events,[42]);
+  const result=await f.engine.quickFill(42,f.data,{...options,autoCapture:true});
+  assert.equal(result.captureStarted,true);
+  assert.deepEqual(events.slice(0,2),[42,42]);
+  assert.deepEqual(events[2],{tabId:42,documentId:'before',session:f.session,siteId:'barrett-universal',eye:'OS',rows:result.rows,manual:false});
+  assert.ok(f.calls.every(call=>call.options?.autoCapture===undefined&&!JSON.stringify(call).includes('example-import')));
+});
+
+test('a manual tab watch is rebound on paste and a watch error does not retry writes',async()=>{
+  let count=0;
+  const f=fixture({results:{
+    beforePaste:async()=>({watching:true}),
+    watchAfterPaste:async({manual})=>{if(manual)count++;throw new Error('Tab changed');},
+  }});
+  const result=await f.engine.quickFill(42,f.data,{eye:'OD',caseToken:'case-1',revision:3});
+  assert.equal(count,1);assert.equal(result.captureStarted,false);
+  assert.equal(result.rows[0].status,'filled');
+  assert.equal(f.calls.filter(call=>call.action==='apply').length,1);
+});
+
+test('a switch while detaching an older watch blocks the next paste',async()=>{
+  const f=fixture({results:{beforePaste:async()=>{f.session.revision++;return {watching:false};}}});
+  await assert.rejects(f.engine.quickFill(42,f.data,{eye:'OD',caseToken:'case-1',revision:3}),{code:'CASE_CHANGED'});
+  assert.equal(f.calls.length,0);
+});
 
 test('quick fill reads the guarded saved source and fills a bilateral tab without selecting an eye',async()=>{
   const f=fixture(),result=await f.engine.quickFill(42,f.data,{eye:'OU',caseToken:'case-1',revision:3});
   assert.deepEqual(f.calls.map(call=>call.action),['inspect','preview','apply']);assert.equal(result.rows[0].status,'filled');assert.equal(result.autoEyeSelected,false);assert.equal(result.previewCount,1);
   assert.equal(f.calls.at(-1).options.expectedFrameUrl,f.tab.url);assert.equal(f.calls.at(-1).options.includeConstants,undefined);
+});
+
+test('identifier opt-out omits patient and physician identifiers from every calculator script without mutating the source', async () => {
+  const f = fixture();
+  Object.assign(f.data.patient, {
+    patientId: 'PRIVATE-001', name: 'PRIVATE-NAME', initials: 'PRIVATE-INITIALS',
+    surgeonId: 'PRIVATE-SURGEON', surgeonName: 'PRIVATE-DOCTOR', age: '63', gender: 'female',
+  });
+  const before = structuredClone(f.data);
+  await f.engine.quickFill(42, f.data, {
+    eye: 'OU', caseToken: 'case-1', revision: 3, includeIdentifiers: false,
+    transferDefaults: {defaultSurgeonName: 'PRIVATE-DEFAULT'},
+  });
+  assert.doesNotMatch(JSON.stringify(f.calls), /PRIVATE/);
+  assert.deepEqual(f.calls.at(-1).source.patient, {age: '63', gender: 'female'});
+  assert.deepEqual(f.data, before);
 });
 
 test('a service-worker fill survives eye-select postback and its destroyed caller context',async()=>{

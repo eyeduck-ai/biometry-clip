@@ -2,6 +2,8 @@
 
 JSON 匯出分為目前工作副本（`kind: "case"`）與全部病人／歷史測量（`kind: "library"`）。兩者使用 `format: "biometry-clipboard"`、含時區的 `exportedAt` 與完整 `units`。一般備份使用 `schemaVersion: "1.3"`，有報告摘要的備份使用 **1.4**。另見 [biometry-parser 交換流程](parser-exchange.md)。
 
+在擴充功能匯入含有測量值的單一個案時，會建立一筆獨立暫存並帶入工作副本。匯入整份資料庫則會把病人及測量新增至本機資料庫。**資料庫備份只包含已保存的病人及測量**。若要一併備份暫存的測量，請先到**管理 → 暫存資料**[歸戶並保存](user-guide.md#session-imports)。
+
 - [JSON Schema（1.4／1.3／1.2／1.1／1.0）](../schemas/biometry-clipboard.schema.json)
 - [凍結的 1.1 Schema](../schemas/biometry-clipboard-1.1.schema.json)
 - [凍結的 1.0 Schema](../schemas/biometry-clipboard-1.0.schema.json)
@@ -33,7 +35,7 @@ Schema 採 [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12/jso
 }
 ```
 
-上面縮寫了單位表，供說明結構；實際可解析文件請用完整合成範例或 `exportCaseDocument()` 產生。`activeEye` 只是開啟編輯器時顯示哪一眼，不代表只匯出該眼，也不會把數值搬到另一眼。
+上面縮寫了單位表，供說明結構。實際可解析文件請用完整合成範例或 `exportCaseDocument()` 產生。`activeEye` 指定編輯器優先顯示的眼別。若只有另一眼有測量值，載入時會先顯示有值的那眼。兩眼的資料仍按原眼別匯出。
 
 病人資料庫文件將 `case` 換為 `patients` 陣列，每個項目包含：
 
@@ -134,7 +136,7 @@ if (incoming.kind === 'library') {
 
 每眼另可保存 `iolSourceSite`、`iolSourceValue`、`iolSourceLabel`、`iolCatalogId` 四個文字欄位（上限 100 字）。來源網站選項、family 與精確 model 的層級必須保留；沒有經核對的對照時 `iolCatalogId` 留空。更新來源品項時，未明確一起匯入的新 ID 會清除，避免沿用舊晶體身份。
 
-晶體選項和站別參數用獨立的 `biometry-lens-catalog` 1.0 格式保存，見 [目錄研究與限制](research-lens-catalog.md) 與 [Schema](../schemas/biometry-lens-catalog.schema.json)。常數不跨站自動套用。一般個案檔與目錄檔可透過「匯入 → JSON」分別載入。
+晶體選項和站別參數用獨立的 `biometry-lens-catalog` 1.0 格式保存，見 [目錄研究與限制](research-lens-catalog.md) 與 [Schema](../schemas/biometry-lens-catalog.schema.json)。常數不跨站自動套用。個案檔從「資料 → 匯入資料 → 選擇檔案」載入，晶體目錄檔從「設定 → 水晶體選項與對照」載入，病人備份檔則使用「管理 → 已保存 → 備份」。
 
 1.0／1.1 的眼別欄位及 patient 欄位仍採各版凍結詞彙；不能僅換舊版標籤夾帶新欄。升級匯出採 1.2，舊版讀入不會補入新的測量值。設定中的 Toric／儀器預設只在貼上時套用至副本，不會改寫已保存測量或 JSON 原值。
 

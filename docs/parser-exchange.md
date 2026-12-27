@@ -4,7 +4,7 @@ Biometry-Clip reads the Python kit's `ExtractionResult` JSON, schema **1.2**.
 The report format keeps each eye, unit, source state and verification state explicit.
 Clip keeps a separate editable set of values for calculator forms and a compact
 snapshot of the report for later review. The usual flow is **parse the report
-→ paste the measurement JSON → review OD and OS → fill a calculator**.
+→ import the JSON → check the active patient and eye → fill a calculator**.
 [Parser data contract](https://github.com/eyeduck-ai/biometry-parser/blob/main/docs/data-contract.md)
 
 ## Parser to Biometry-Clip
@@ -29,35 +29,56 @@ Path("exchange.json").write_text(
 )
 ```
 
-In **Import**, choose **Paste JSON** for the text or **Upload JSON** for the file.
-Review OD and OS and select the fields you want to apply. Unverified candidates
-start unchecked. **Select candidates for empty fields** selects candidates for empty fields
-after review. Existing values require an explicit choice to overwrite.
+In **Data**, press **Ctrl+V** outside an input field, or choose **Import data → Paste data**, paste the text, and click **Import**.
+For a file, drop it on **Data** or choose **Import data → Choose files**. Select one JSON file separately from PDFs and images.
+After validation, a single report opens in **Data** as a new session record.
+Each report starts with its own OD and OS values. Missing fields stay empty,
+even if the previous patient had values there. You can edit the imported
+values immediately. Only PDF and image imports need source-image review.
+
+Valid unverified candidates are included without field-by-field confirmation.
+The report summary retains their original verification status. The parser
+skips conflicting fields and fields with incompatible units or invalid
+formats. A report with no usable eye measurements or a value that fails
+the measurement range checks cannot be imported.
 [Synthetic example](../examples/biometry-parser.synthetic.json)
 
-Biometry-Clip 0.5.3 also accepts the complete JSON copied or downloaded from
+Biometry-Clip also accepts the complete JSON copied or downloaded from
 VGHKS-bot. Its batch envelope uses `schema_version: 1`, a `source` of `orders`
-or `scans`, and a parser result at each successful `documents[].data`.
+or `scans`, and a parser result at each successful `documents[].data`. A
+single PDF in that envelope opens directly, just like a bare parser result.
 
 ### Save several measurements for one patient
 
-In 0.5.4, paste or upload a VGHKS-bot export with several reports and expand a
-report to inspect its OD/OS measurements. Select one or more usable reports
-for the same patient, choose an existing patient or enter a new patient's ID
-or alias, then save the selected measurements. Selecting a report confirms the
-use of its displayed measurement candidates. The **Patients** tab lets you
-load each saved measurement independently.
+When a VGHKS-bot export contains several reports, expand any report to inspect
+its OD/OS measurements. Select one or more usable reports, then choose how to
+keep them.
 
-Clip checks the available report IDs against the destination. If the file
-contains different known patient IDs, select reports for one patient at a
-time. Reports with no readable ID can be assigned to the destination after
-review. Exact reimports of an identifiable report measurement can be skipped.
-Each saved measurement retains its own data, source and reported date if
-available. The active draft stays available for the current case.
+- Choose **Use for this session** to create a separate temporary record for each report.
+  The first checked report becomes active. Click the patient bar to switch reports
+  under **Session imports**. In **Manage → Temporary records**, you can delete
+  selected records or select measurements from separate imports for one patient
+  and click **Save to patient**.
+- To save directly, select reports for one patient. Choose an existing patient
+  or enter a new patient's ID or alias, then click **Save to library**.
+  The current draft is unchanged.
 
-A bare parser result or an export with one PDF opens the usual field review
-directly. To review one report field by field from a batch, select just that
-report and open the measurement review.
+When saving, Clip checks available patient IDs against the destination.
+Conflicting IDs block the save. For a report without a readable ID, verify
+who it belongs to before grouping it. Exact duplicates of an identifiable
+report may be skipped. Each saved measurement keeps its own source, values,
+and reported date when available. Saving temporary records moves them to the
+patient library. If the active record was among them, its saved measurement
+becomes the current selection.
+
+Tabs and windows in one Chrome profile share the active draft. Edits to a
+temporary record follow it when you switch reports. Restarting Chrome or
+reloading, updating, or disabling the extension can clear session records.
+Save measurements you need to keep to the local patient library before
+ending your session. The library is unencrypted. Editing a draft loaded
+from the library leaves its saved snapshot intact until you explicitly save.
+
+### What the report retains
 
 Parser schema 1.2 carries two kinds of data. The top-level measurement fields
 and `eyes` contain the measured values. The `iol_calculations` array contains
@@ -76,15 +97,15 @@ example produces both files from the same parse.
 | Report IOL tables | Kept in the parser result for later comparison. Clip uses the reported measurements to fill calculator inputs |
 | Page references, OCR observations and run evidence | Available in the full parser result. Clip stores the compact measurement summary |
 
-The report date stays a calendar date. The **Save measurement** date and time
-are set separately. The summary records source values as they appeared at
+If the parser supplies a measurement date, Clip uses it for the saved
+measurement and displays it as a calendar date. The summary records source values as they appeared at
 import, even after editing working fields. It travels with the saved
 measurement and in native backups with `schemaVersion: "1.4"`. Clip emits 1.3
 when there are no report summaries.
 
 ## Optional export from Biometry-Clip to Python
 
-Choose **Export biometry-parser JSON** under **Import → Export and data formats**.
+Choose **Export biometry-parser JSON** under **Data → Export JSON**.
 This exports one working measurement in the same 1.2 format. After editing a
 measurement, read the current shared field from `candidate_value`. Clip records
 edited measurements as unverified candidates. Original supplemental report

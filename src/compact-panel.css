@@ -1,0 +1,167 @@
+/* The current selection stays above the scrolling panel on every route. */
+.compact-panel .active-patient {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(40%) 8px;
+  align-items: center;
+  gap: 2px 12px;
+  flex: none;
+  padding: 9px 22px 9px 18px;
+  border-left: 4px solid #303337;
+  border-bottom: 1px solid #d2d5d8;
+  background: #eceeef;
+  color: #25282c;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+.compact-panel .active-patient:hover { background: #e0e3e5; }
+.compact-panel .active-patient:focus-visible { outline-offset: -2px; }
+.active-patient > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.active-identity { grid-area: 1 / 1; font-size: 14px; font-weight: 650; }
+.active-measurement { grid-area: 2 / 1; font-size: 11px; color: #50565d; }
+.compact-id, .compact-date { display: none; }
+.active-badge {
+  grid-area: 1 / 2 / 3;
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: #41464a;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+}
+.active-badge:empty { display: none; }
+.measurement-changes {
+  display: flex;
+  flex: none;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 22px;
+  border-bottom: 1px solid #ead6b0;
+  background: #fff6e5;
+  color: #77501b;
+  font-size: 12px;
+}
+.embedded .measurement-changes { padding: 4px 10px; font-size: 11px; }
+.measurement-changes .button {
+  flex: none;
+  min-height: 27px;
+  padding: 4px 8px;
+  border-color: #b69560;
+  color: #68400b;
+}
+.measurement-save-mode {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  border: 0;
+  margin: 0 0 12px;
+  padding: 0;
+}
+.measurement-save-mode legend { padding: 0 0 4px; font-size: 11px; }
+.measurement-save-mode label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 7px;
+  border: 1px solid #d3d7d8;
+  border-radius: 5px;
+  cursor: pointer;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.measurement-save-mode label:has(:checked) { background: #eceeef; border-color: #41464a; }
+.measurement-save-mode label:has(#overwrite-measurement:checked) { background: #fff6e5; border-color: #b69560; }
+.measurement-save-mode input[type=radio] { margin: 0; min-height: 16px; flex: none; accent-color: #303337; }
+.measurement-save-mode small { display: block; color: #545d62; margin-top: 2px; }
+.active-patient::after {
+  content: "";
+  grid-area: 1 / 3 / 3;
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 1.5px 1.5px 0 0;
+  transform: rotate(45deg);
+}
+.embedded .active-patient { padding: 6px 12px 6px 8px; column-gap: 7px; }
+.embedded .active-identity { font-size: 13px; }
+.embedded .active-badge { font-size: 10px; padding: 3px 5px; }
+.quiet-footer .compact-fill { display: none; }
+@media (max-width: 350px) {
+  .embedded .compact-panel .panel-tabs button {
+    gap: 4px;
+    padding: 5px 1px;
+    white-space: nowrap;
+  }
+  .embedded .compact-panel .transfer-scope button { padding-inline: 8px; }
+}
+/* The shell shrinks the same extension iframe to 60px. Reuse its live
+   selection and guarded paste action without sending patient data to the site. */
+@media (max-height: 90px) {
+  html:has(> body.embedded), body.embedded { min-width: 0; }
+  .embedded .compact-panel {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    padding-right: 6px;
+    background: #303337;
+  }
+  .embedded .compact-panel > :not(.active-patient, footer),
+  .embedded .compact-panel .action-footer > :not(.footer-buttons),
+  .embedded .compact-panel .quiet-footer > :not(.compact-fill),
+  .embedded .compact-panel .footer-buttons > :not([data-action="preview-fill"]),
+  .embedded .active-patient::after,
+  .embedded [data-action="preview-fill"] svg { display: none; }
+  .embedded .compact-panel .active-patient {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: center;
+    height: 100%;
+    border: 0;
+    background: #303337;
+    color: #f7f7f4;
+    padding: 2px 7px;
+    gap: 1px;
+  }
+  .embedded .compact-panel .active-patient:hover { background: #4c5156; }
+  .embedded .compact-panel .active-patient:focus-visible { outline-color: #f7f7f4; }
+  .embedded .active-patient > :not(.compact-id, .compact-date) { display: none; }
+  .embedded .compact-id { display: block; font-size: 14px; font-weight: 650; }
+  .embedded .compact-date { display: block; font-size: 12px; color: #d7d9db; }
+  .embedded .compact-panel > footer,
+  .embedded .compact-panel .footer-buttons { display: contents; }
+  .embedded .compact-panel [data-action="preview-fill"] {
+    display: inline-flex;
+    background: #f0f1f1;
+    color: #24272b;
+    border-color: #f0f1f1;
+    padding: 6px 8px;
+    font-size: 11px;
+    min-height: 32px;
+  }
+  .embedded .compact-panel [data-action="preview-fill"]:hover { background: #fff; border-color: #fff; }
+  .embedded .compact-panel [data-action="preview-fill"]:focus-visible { outline-color: #fff; }
+  .embedded #app:has(> .toast.visible) .compact-panel { padding-bottom: 18px; }
+  .embedded #toast {
+    inset: auto 0 0;
+    border: 0;
+    padding: 0 7px;
+    line-height: 18px;
+    border-radius: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  /* Modal state and entered values survive collapsing mid-review. */
+  .embedded #review-dialog[open] {
+    padding: 6px;
+    text-align: center;
+    font-size: 11px;
+  }
+  .embedded #review-dialog[open] > * { display: none; }
+  .embedded #review-dialog[open]::before { content: "Expand the panel to continue"; }
+  .embedded:lang(zh) #review-dialog[open]::before { content: "請展開視窗繼續操作"; }
+}

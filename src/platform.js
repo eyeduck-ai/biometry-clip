@@ -5,8 +5,8 @@ import {LENS_DEFINITIONS,DEFAULT_LENS_CATALOG,mergeLensCatalog} from './lens-reg
 import {isAmbiguousLens} from './iol-data.js';
 import {lensTransferBridge,createLensTransfer} from './lens-transfer.js';
 import { matchSite } from './sites.js';
-import { siteBridge } from './bridge.js';
-import { createSessionStore, SESSION_KEY } from './session-store.js';
+import { bridgeArguments, siteBridge } from './bridge.js';
+import { createSessionStore, SESSION_KEY, IMPORTS_KEY } from './session-store.js';
 import { waitForSupportedTab } from './tab-ready.js';
 import { createLibraryStore,createLibraryService,LIBRARY_KEY } from './library-store.js';
 import {UI_LANGUAGE_KEY,normalizeUiLanguage,isUiLanguage} from './ui-language.js';
@@ -16,12 +16,16 @@ export const defaultSettings = {ocrProvider:'local',localModel:'small',geminiApi
 const clientId = crypto.randomUUID();
 let knownSession;
 const previewListeners = new Set();
+const previewImportListeners = new Set();
 const previewValues = {};
 const previewLibraryListeners = new Set();
 const previewLocalValues = {};
 const previewStore = createSessionStore({
   get: async () => structuredClone(previewValues),
-  set: async values => { Object.assign(previewValues, structuredClone(values)); },
+  set: async values => {
+    Object.assign(previewValues, structuredClone(values));
+    if (values[IMPORTS_KEY]) for (const callback of previewImportListeners) callback(structuredClone(values[IMPORTS_KEY]));
+  },
 });
 const previewLibrary = createLibraryService(createLibraryStore({
   get:async()=>structuredClone(previewLocalValues),
@@ -36,6 +40,10 @@ async function sessionMessage(operation, payload = {}) {
   if (!isExtension) {
     let session;
     if (operation === 'read') session = await previewStore.read();
+    if (operation === 'load-imports') return previewStore.loadImports();
+    if (operation === 'stage-imports') session = await previewStore.stageImports({...payload, clientId});
+    if (operation === 'select-import') session = await previewStore.selectImport({...payload, clientId});
+    if (operation === 'remove-imports') session = await previewStore.removeImports({...payload, clientId});
     if (operation === 'patch') session = await previewStore.patch(payload.patch, payload.caseToken, clientId,payload.revision);
     if (operation === 'clear') session = await previewStore.clear(payload.caseToken, clientId);
     if (operation === 'replace') session = await previewStore.replace(payload.data, payload.caseToken, payload.revision, clientId);
@@ -45,7 +53,7 @@ async function sessionMessage(operation, payload = {}) {
   }
   const response = await chrome.runtime.sendMessage({ type:`biometry:session:${operation}`, ...payload, clientId });
   if (!response?.ok) { const error = new Error(response?.error || '無法連接個案暫存服務，請重新載入擴充功能。'); error.code = response?.code || 'STORAGE_ERROR'; throw error; }
-  return acceptSession(response.session);
+  return operation === 'load-imports' ? response.session : acceptSession(response.session);
 }
 export async function loadData() {
   const [session,local] = await Promise.all([sessionMessage('read'),isExtension ? chrome.storage.local.get('settings') : {}]);
@@ -55,6 +63,18 @@ export async function patchCase(patch, caseToken = knownSession?.caseToken, revi
 export async function clearCase(caseToken = knownSession?.caseToken) { return sessionMessage('clear',{caseToken}); }
 export async function saveCase(data, {caseToken = knownSession?.caseToken, revision = knownSession?.revision} = {}) {
   return sessionMessage('replace',{data,caseToken,revision});
+}
+export function loadImports() { return sessionMessage('load-imports'); }
+export function stageImports({measurements, caseToken, revision, preserveDraft}) { return sessionMessage('stage-imports', {measurements, caseToken, revision, preserveDraft}); }
+export function selectImport({id, caseToken, revision}) { return sessionMessage('select-import', {id, caseToken, revision}); }
+export function removeImports({ids, caseToken, revision}) { return sessionMessage('remove-imports', {ids, caseToken, revision}); }
+export function subscribeImports(callback) {
+  if (!isExtension) { previewImportListeners.add(callback); return () => previewImportListeners.delete(callback); }
+  const listener = (changes, area) => {
+    if (area === 'session' && changes[IMPORTS_KEY]) callback(structuredClone(changes[IMPORTS_KEY].newValue ?? []));
+  };
+  chrome.storage.onChanged.addListener(listener);
+  return () => chrome.storage.onChanged.removeListener(listener);
 }
 export function subscribeCase(callback) {
   if (!isExtension) { previewListeners.add(callback); return () => previewListeners.delete(callback); }
@@ -67,6 +87,32 @@ export function subscribeCase(callback) {
   return () => chrome.storage.onChanged.removeListener(listener);
 }
 export async function saveSettings(settings) { if (isExtension) await chrome.storage.local.set({settings}); }
+const captureKey='biometryCaptureAfterPaste';
+export async function captureEnabled(){
+  return isExtension&&(await chrome.storage.session.get(captureKey))[captureKey]===true;
+}
+export async function setCaptureEnabled(enabled){
+  if(isExtension)await chrome.storage.session.set({[captureKey]:enabled===true});
+}
+export function subscribeCapture(callback){
+  if(!isExtension)return()=>{};
+  const onChange=(changes,area)=>{
+    if(area==='session'&&changes[captureKey])callback(changes[captureKey].newValue===true);
+  };
+  chrome.storage.onChanged.addListener(onChange);
+  return()=>chrome.storage.onChanged.removeListener(onChange);
+}
+export function subscribePanelSettings(tabId,panelToken,callback){
+  if(!isExtension||!panelToken)return()=>{};
+  const listener=(message,sender,respond)=>{
+    if(message?.type!=='biometry:panel-settings'||sender.id!==chrome.runtime.id||sender.frameId!==0||
+      sender.tab?.id!==tabId||message.tabId!==tabId||message.panelToken!==panelToken)return;
+    callback();
+    respond({ok:true});
+  };
+  chrome.runtime.onMessage.addListener(listener);
+  return()=>chrome.runtime.onMessage.removeListener(listener);
+}
 const languageListeners=new Set();
 let previewLanguage='en';
 export async function loadLanguage(){
@@ -197,7 +243,7 @@ async function libraryMessage(operation,payload={}) {
     if(operation==='delete-measurements')result=await previewLibrary.deleteMeasurements({...payload.options,clientId});
     if(operation==='duplicate-measurement')result=await previewLibrary.duplicateMeasurement(payload.options);
     if(operation==='import-patients')result=await previewLibrary.importPatients(payload.patients,payload.expectedLibraryRevision);
-    if(operation==='import-measurements')result=await previewLibrary.importMeasurements(payload.options);
+    if(operation==='import-measurements')result=await previewLibrary.importMeasurements({...payload.options,clientId});
     if(operation==='save-measurement')result=await previewLibrary.saveMeasurement(payload.options);
     if(operation==='activate-patient')result=await previewLibrary.activatePatient(payload.patientId,payload.caseToken,payload.revision,clientId);
     if(operation==='select-measurement')result=await previewLibrary.selectMeasurement(payload.patientId,payload.measurementId,payload.caseToken,payload.revision,clientId);
@@ -280,8 +326,7 @@ export async function inspectTab(tabId, data, options = {}, action = 'preview', 
   // All supported calculator forms were verified in their top document. Never
   // inject the form bridge into the extension's own floating iframe or OCR frame.
   const target = {tabId:tab.id,frameIds:[frameId ?? 0]};
-  const {report:_privateReport,...siteData}=data;
-  const results = await chrome.scripting.executeScript({target,func:siteBridge,args:[action,profile,siteData,options]});
+  const results = await chrome.scripting.executeScript({target,func:siteBridge,args:bridgeArguments(action,profile,data,options)});
   const frames = results.filter(r => r.result && !r.result.error && r.result.rows.some(v => ['ready','read','filled','changed','rejected'].includes(v.status)));
   if (frames.length > 1) throw new Error('頁面包含多個可填寫表單，無法唯一對應；請開啟計算器的獨立頁面。');
   const chosen = frames[0] || results.find(r=>r.result && !r.result.error) || results.find(r=>r.result?.error);
@@ -296,18 +341,6 @@ export async function inspectTab(tabId, data, options = {}, action = 'preview', 
     }catch{/* Numeric reads remain useful if the optional lens menu changes. */}
   }
   return result;
-}
-export async function captureTab(tabId = getFloatingTabId()) {
-  if (!isExtension) throw new Error('螢幕擷取需要在已載入的 Chrome 擴充功能中使用。');
-  const tab = tabId == null ? (await chrome.tabs.query({active:true,currentWindow:true}))[0] : await chrome.tabs.get(Number(tabId));
-  if (!tab?.active || !matchSite(tab.url)) throw new Error('請先切換到要擷取的計算網站分頁。');
-  let hidden = false;
-  try {
-    try { hidden = !!(await chrome.tabs.sendMessage(tab.id,{type:'biometry:hide-floating',tabId:tab.id},{frameId:0}))?.ok; } catch { /* A manually opened page may have no overlay yet. */ }
-    if (hidden) await new Promise(resolve=>setTimeout(resolve,80));
-    return await chrome.tabs.captureVisibleTab(tab.windowId,{format:'png'});
-  } catch { throw new Error('無法擷取畫面；請在此網站點選一次擴充功能圖示後重試。'); }
-  finally { if (hidden) try { await chrome.tabs.sendMessage(tab.id,{type:'biometry:restore-floating',tabId:tab.id},{frameId:0}); } catch { /* The page may have navigated during capture. */ } }
 }
 export async function requestCloudPermission(settings) {
   if (settings.ocrProvider === 'local' || !isExtension) return;

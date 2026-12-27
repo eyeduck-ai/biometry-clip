@@ -1,4 +1,5 @@
 import {lensMarkup,lensPatchFromEntry,lensPatchFromSource,updateLensControls} from './lens-ui.js';
+import {measurementTable,fieldRequired,syncKavg} from './measurement-table.js';
 import {parseLensCatalogDocument} from './lens-catalog.js';
 import {transferSettings,applyTransferDefaults} from './transfer-defaults.js';
 import './styles.css';
@@ -9,14 +10,18 @@ import * as platform from './platform.js';
 import { createEditor } from './editor-state.js';
 import { icon,escapeHtml as esc } from './ui.js';
 import { deriveRequirements } from './requirements.js';
-import { libraryPicker,libraryMarkup,patientLabel,measurementTime,selectedRecord } from './library-ui.js';
+import { patientLabel,measurementTime,measurementReference,selectedRecord } from './library-ui.js';
+import { managementMarkup,bindManagement } from './management-ui.js';
+import { openRecordPicker,recordChoices } from './record-picker.js';
 import { caseFromReadRows,resolveTransferScope,patchFromCase,reconcileLensPatch } from './transfer.js';
 import { exportCaseDocument,exportLibraryDocument,parseInterchange } from './interchange.js';
-import {exportParserDocument} from './parser-interchange.js';
+import {exportParserDocument,isVghksParserBatch} from './parser-interchange.js';
+import {activePatientMarkup,importActionMarkup} from './imports-ui.js';
 import { choosePdfPages } from './pdf-picker.js';
-import { bindImagePaste } from './clipboard-images.js';
+import { bindImagePaste,imagesFromClipboard } from './clipboard-images.js';
+import { classifyImportFiles,importAccept } from './import-files.js';
 import {workbenchHelp,preferenceSettingsMarkup} from './workbench-ui.js';
-import {eyeStateMarkup} from './eye-state-ui.js';
+import {eyeStateMarkup,syncEyeOptions} from './eye-state-ui.js';
 import {reviewMarkup} from './import-review-ui.js';
 import {parserBatchMarkup} from './parser-batch-ui.js';
 import {reportSummaryMarkup} from './report-ui.js';
@@ -32,18 +37,27 @@ const extensionVersion=(()=>{try{return chrome.runtime.getManifest().version;}ca
 const query=new URLSearchParams(location.search);
 const floating=query.get('view')==='floating';
 const hostTabId=platform.getFloatingTabId();
-const panelTabs=[['data','data','資料'],['patients','patients','病人'],['import','import','匯入'],
-  ['results','results','結果'],['sites','sites','入口'],['settings','gear','設定']];
+const panelTabs=[['data','data','資料'],['patients','patients','管理'],['results','results','結果'],['sites','sites','入口']];
+let autoCapture=false,unsubscribeCapture=()=>{},unsubscribeSettings=()=>{};
 document.body.classList.toggle('embedded',floating);
 let route='data';
 let settings={...platform.defaultSettings},tabs=[],targetId=hostTabId!=null?String(hostTabId):'';
 let siteFilter='all',search='',busy=false,progress='',pendingFill=null;
-let includeIdentifiers=true,includeConstants=false,includeLens=true,scopeExplicit=false,ocrAbort=null,eyeConfirmed=false,status={saving:false,dirty:false,error:''};
+let renderedCaseToken,includeIdentifiers=true,includeConstants=false,includeLens=true,scopeExplicit=false,ocrAbort=null,eyeConfirmed=false,status={saving:false,dirty:false,error:''};
 let initialized=false,refreshTimer,inspectionRunning=false,inventory=null,requirementsError='',showAllFields=false,needsRequirementRender=false;
 let toastMessage='',toastError=false,toastUntil=0;
 let lensCatalog={entries:[],sources:[]},lensInventory=null,lensInventoryTab='',lensSearch='',lensOpen=false,lastLensFeedback=null;
 let transferScope='OD',library={patients:[],revision:0},draftSource='手動輸入';
 let measurementEditId='';
+let imports=[],unsubscribeImports=()=>{};
+const checkedImports=new Set();
+const management={};
+function resetManagement(page){
+  management.page=page;
+  management.search='';
+  checkedImports.clear();
+}
+const currentImport=()=>imports.find(item=>item.id===editor.importId);
 let releaseReview=()=>{};
 const importProgress=createImportProgress({onTick:paintImportProgress});
 function paintImportProgress(state){
@@ -57,6 +71,7 @@ function applyLanguage(value){
   document.title=getLanguage()==='en'?'Biometry-Clip':'Biometry-Clip · 生物測量剪貼簿';
   const button=app.querySelector('#language-toggle');
   if(button){const holder=document.createElement('div');holder.innerHTML=languageButtonMarkup();const next=holder.firstElementChild;button.innerHTML=next.innerHTML;for(const attribute of next.attributes)button.setAttribute(attribute.name,attribute.value);}
+  if(initialized)refreshActivePatient();
   localize(app);
 }
 const editor=createEditor(platform,{
@@ -64,9 +79,15 @@ const editor=createEditor(platform,{
     pendingFill=null;
     if(!initialized)return;
     if(changedCase || source==='reset'){
-      measurementEditId='';
-      ocrAbort?.abort();closeDialog();lensInventory=null;lensInventoryTab='';lastLensFeedback=null;eyeConfirmed=false;draftSource=selectedRecord(library,editor.selection).measurement?.source||'';render();toast('病人或測量已切換，已取消先前的讀取與核對。');
-    }else if(source==='edit'){lastLensFeedback=null;updateStatus();updateCounters();}
+      measurementEditId='';scopeExplicit=false;transferScope=editor.eye;
+      const interrupted=ocrAbort||document.querySelector('#review-dialog[open].import-review-dialog');
+      ocrAbort?.abort();closeDialog();lensInventory=null;lensInventoryTab='';lastLensFeedback=null;eyeConfirmed=false;
+      draftSource=currentImport()?.source||selectedRecord(library,editor.selection).measurement?.source||'';
+      toastUntil=0;
+      render();
+      resultHistory.selectionChanged();
+      if(interrupted)toast('病人或測量已切換，已取消先前的讀取與核對。');
+    }else if(source==='edit'){lastLensFeedback=null;updateStatus();updateDataContext();}
     else if(source==='eye'){eyeConfirmed=false;if(transferScope!=='OU')transferScope=editor.eye;render();}
     else syncFields();
   },
@@ -76,19 +97,72 @@ const editor=createEditor(platform,{
 const currentTab=()=>tabs.find(t=>String(t.id)===String(targetId));
 const resultHistory=createResultController({
   sites:SITES,hostTabId,preferredTab:()=>targetId,patients:()=>library.patients,
-  currentSelection:()=>editor.selection,sessionGuard:()=>({caseToken:editor.token,revision:editor.revision}),
+  currentSelection:()=>editor.importId?{importId:editor.importId}:editor.selection,imports:()=>imports,
+  sessionGuard:()=>({caseToken:editor.token,revision:editor.revision}),
   isVisible:()=>route==='results',hasDialog:()=>Boolean(document.querySelector('#review-dialog')?.open),
   redraw:render,showDialog,closeDialog,toast,flush:()=>editor.flush(),
 });
 const measurementKeys=new Set(FIELD_GROUPS.flatMap(group=>group.fields.map(field=>field[0])));
 const measureCount=eye=>Object.entries(editor.data.eyes[eye]).filter(([k,v])=>measurementKeys.has(k)&&v!=null&&v!=='').length;
-const fieldMeta=key=>FIELD_GROUPS.flatMap(g=>g.fields).find(f=>f[0]===key) || [key,fieldLabel(key),'',''];
-const activeData=()=>editor.data.eyes[editor.eye];
 const scopeLabel=()=>transferScope==='OU'?'OD+OS':transferScope;
 function acceptLibrary(next){if(next&&next.revision>=library.revision)library=next;return library;}
-const currentRequirements=(scope=editor.eye)=>currentTab()?.site?deriveRequirements(currentTab().site,inventory,scope,editor.data):{fields:[],requiredKeys:[],availableKeys:[],missing:[],requiredAny:[],capabilities:{both:false}};
+const currentRequirements=()=>{
+  const site=currentTab()?.site;
+  // Keep the same rows visible when switching between eyes on a bilateral site.
+  return deriveRequirements(site,inventory,site?.eyeMode==='both'?'OU':transferScope,editor.data);
+};
+const lensOptions=()=>({data:editor.data,catalog:lensCatalog,inventory:lensInventoryTab===targetId?lensInventory:null,search:lensSearch,open:lensOpen});
 const hasDraftMeasurements=()=>Object.values(editor.data.eyes).some(eye=>Object.values(eye).some(v=>v!==''&&v!=null&&v!==false));
-function measurementContext(){const {patient,measurement}=selectedRecord(library,editor.selection);return patient?`${patientLabel(patient)} · ${measurement?.label || '新測量工作副本'}`:'未指定病人 · 工作副本';}
+function activePatient(){
+  const {patient:owner,measurement}=selectedRecord(library,editor.selection);
+  const modified=measurement&&!draftMatchesSaved();
+  const siblings=editor.importId?imports:owner?.measurements;
+  const patient=activePatientMarkup({data:editor.data,importId:editor.importId,entry:currentImport(),measurement,modified,siblings});
+  return patient+'<div id="record-picker" hidden></div>'+(modified?`<div class="measurement-changes">
+    <span role="status">修改尚未保存至病人紀錄</span>
+    <button type="button" class="button" data-action="save-measurement" ${busy?'disabled':''}>${icon('save',13)} 保存修改</button>
+  </div>`:'');
+}
+function refreshActivePatient(){
+  const current=app.querySelector('.active-patient');
+  if(!current)return;
+  const template=document.createElement('template');
+  template.innerHTML=activePatient();
+  const next=template.content.firstElementChild;
+  current.replaceChildren(...next.childNodes);
+  const notice=app.querySelector('.measurement-changes'),changes=template.content.querySelector('.measurement-changes');
+  if(!changes)notice?.remove();
+  else if(!notice){app.querySelector('#record-picker').after(changes);localize(changes);}
+  localize(current);
+}
+function setRecordPicker(open){
+  const picker=app.querySelector('#record-picker'),trigger=app.querySelector('.active-patient');
+  if(!picker||!trigger)return;
+  trigger.setAttribute('aria-expanded',String(open));
+  picker.hidden=!open;
+  if(!open){picker.replaceChildren();return;}
+  if(!toastError){toastUntil=0;app.querySelector('#toast')?.classList.remove('visible');}
+  openRecordPicker(picker,query=>recordChoices(imports,library,editor,query));
+}
+function refreshRecordPicker(){
+  const field=app.querySelector('#record-search');
+  if(!field)return;
+  const list=app.querySelector('.record-list');
+  list.innerHTML=recordChoices(imports,library,editor,field.value);
+  localize(list);
+}
+function acceptImports(entries){
+  imports=entries;
+  const available=new Set(entries.map(item=>item.id));
+  for(const id of checkedImports)if(!available.has(id))checkedImports.delete(id);
+  if(!initialized)return;
+  if(route==='results'&&resultHistory.isHistory())resultHistory.scheduleRefresh();
+  if(route==='patients'&&!document.querySelector('#review-dialog')?.open&&!app.querySelector('#record-search'))render();
+  else{
+    refreshActivePatient();
+    refreshRecordPicker();
+  }
+}
 
 function paintToast(){const el=document.querySelector('#toast');if(!el)return;el.textContent=toastMessage;el.className=`toast visible${toastError?' error':''}`;}
 function toast(message,error=false){
@@ -102,37 +176,51 @@ function updateStatus(){
   el.textContent=status.error?'尚未暫存':status.saving||status.dirty?'暫存中…':platform.isExtension?'工作副本已暫存':'預覽 · 目前頁面暫存';
   el.dataset.state=status.error?'error':status.saving||status.dirty?'saving':'saved';
 }
-function updateCounters(){
-  for(const eye of ['OD','OS']){const el=document.querySelector(`[data-count="${eye}"]`);if(el)el.textContent=measureCount(eye);}
-  const count=document.querySelector('#eye-count');if(count)count.textContent=`${editor.eye} · ${measureCount(editor.eye)} 項`;
+function updateDataContext(){
+  syncKavg(app,editor.data.eyes);
+  refreshActivePatient();
+  // Editing the only value for an eye may change the default. Keep focus
+  // in the field while updating both the full and compact paste controls.
+  const previousScope=transferScope;
+  syncTransferScope();
+  if(previousScope!==transferScope){
+    for(const button of app.querySelectorAll('[data-scope]'))button.setAttribute('aria-pressed',String(button.dataset.scope===transferScope));
+    const paste=app.querySelector('[data-action="preview-fill"]');
+    if(paste)paste.firstChild.nodeValue=`貼到網站 ${scopeLabel()}`;
+    syncRequiredFields();
+    localize(app.querySelector('footer'));
+  }
   const caseName=document.querySelector('#case-name');if(caseName){caseName.toggleAttribute('data-i18n-skip',!!(editor.data.patient.patientId||editor.data.patient.name));caseName.replaceChildren(document.createTextNode(editor.data.patient.patientId||editor.data.patient.name||'未命名個案'));}
 }
-function syncFields(){
-  const form=document.querySelector('#biometry-form');
-  if(form && form.dataset.toric!==String(!!activeData().toric) && !document.activeElement?.matches('[data-field],[data-patient]')){render();return;}
+function syncRequiredFields(){
+  const requirements=currentRequirements();
+  for(const input of app.querySelectorAll('[data-field]')){
+    const required=fieldRequired(requirements,transferScope,input.dataset.side,input.dataset.field);
+    input.required=required;
+    input.setAttribute('aria-required',String(required));
+  }
+}
+function syncFields({controls=true}={}){
   const data=editor.data;
   for(const el of app.querySelectorAll('[data-patient],[data-field]')){
     if(el===document.activeElement)continue;
-    const value=el.dataset.patient?data.patient[el.dataset.patient]:data.eyes[editor.eye][el.dataset.field];
+    const value=el.dataset.patient?data.patient[el.dataset.patient]:data.eyes[el.dataset.side][el.dataset.field];
     if(el.type==='checkbox')el.checked=!!value;else el.value=value??'';
   }
-  document.querySelector('#case-name')?.replaceChildren(document.createTextNode(data.patient.patientId || data.patient.name || '未命名個案'));
-  syncEyeState();
-  updateLensControls(app.querySelector('#lens-section'),{eye:editor.eye,data,catalog:lensCatalog,inventory:lensInventoryTab===targetId?lensInventory:null,search:lensSearch});
-  updateCounters();updateStatus();
+  if(controls){
+    syncEyeState();
+    updateLensControls(app.querySelector('#lens-section'),lensOptions());
+  }
+  updateDataContext();updateStatus();
 }
-function inputField(key){
-  const [,label,description,unit]=fieldMeta(key),value=activeData()[key]??'';
-  const required=currentRequirements().requiredKeys.includes(key);
-  return `<label class="field ${required?'site-required':''}" for="field-${key}"><span><b>${label}${required?'<em aria-hidden="true">*</em>':''}</b><small>${unit}</small></span><input id="field-${key}" data-field="${key}" aria-label="${editor.eye} ${label}" ${required?'required aria-required="true"':''} title="${esc(description)}${unit?` (${unit})`:''}" inputmode="decimal" autocomplete="off" spellcheck="false" value="${esc(value)}" placeholder="${key==='sia'?`預設 ${esc(settings.defaultSia)}`:key==='incisionAxis'?`預設 ${esc(settings[`defaultIncisionAxis${editor.eye}`])}`:'—'}" /></label>`;
-}
-function extraSection(title,fields,open=false){return `<details class="extra" ${open?'open':''}><summary>${title}<span>${icon('chevron',13)}</span></summary><div class="field-grid">${fields.map(inputField).join('')}</div></details>`;}
-function patientFields(){
-  const required=currentRequirements().requiredKeys;
+function patientFields(required){
   const fields=[['patientId','ID / 代號'],['name','姓名 / 代稱'],['initials','Initials'],['surgeonId','Surgeon ID'],['surgeonName','醫師姓名'],['age','年齡'],['gender','Gender']];
   const input=([k,label])=>{const needed=required.includes(`patient.${k}`),attr=needed?'required aria-required="true"':'';return `<label class="field"><span><b>${label}${needed?'<em aria-hidden="true">*</em>':''}</b></span>${k==='gender'?`<select aria-label="Gender" data-patient="gender" ${attr}><option value="">未指定</option><option value="male" ${editor.data.patient.gender==='male'?'selected':''}>Male 男</option><option value="female" ${editor.data.patient.gender==='female'?'selected':''}>Female 女</option></select>`:`<input aria-label="${label}" data-patient="${k}" ${attr} value="${esc(editor.data.patient[k])}" ${k==='surgeonName'?`placeholder="預設：${esc(settings.defaultSurgeonName||'OPH')}"`: ''} autocomplete="off" maxlength="150" />`}</label>`;};
   const needed=fields.filter(([k])=>required.includes(`patient.${k}`)),optional=fields.filter(([k])=>!required.includes(`patient.${k}`));
-  return `<details class="patient-details"><summary><span class="case-chip">${icon('file',13)}<strong id="case-name" ${editor.data.patient.patientId||editor.data.patient.name?'data-i18n-skip':''}>${esc(editor.data.patient.patientId || editor.data.patient.name || '未命名個案')}</strong></span><span>個案資訊 ${icon('chevron',12)}</span></summary><div class="patient-grid">${optional.map(input).join('')}</div></details>${needed.length?`<div class="patient-grid patient-required">${needed.map(input).join('')}</div>`:''}`;
+  return `<details class="patient-details">
+      <summary>${icon('edit',13)}<span>個案資訊</span><strong class="sr-only" id="case-name" ${editor.data.patient.patientId||editor.data.patient.name?'data-i18n-skip':''}>${esc(editor.data.patient.patientId || editor.data.patient.name || '未命名個案')}</strong>${icon('chevron',12)}</summary>
+      <div class="patient-grid">${optional.map(input).join('')}</div>
+    </details>${needed.length?`<div class="patient-grid patient-required">${needed.map(input).join('')}</div>`:''}`;
 }
 function targetMarkup(){
   const tab=currentTab();
@@ -140,38 +228,44 @@ function targetMarkup(){
   return `<div class="target-context"><span class="status-dot ${tab?'connected':''}"></span><label class="sr-only" for="target-tab">目標網站分頁</label><select id="target-tab"><option value="">${platform.isExtension?'選擇已開啟的計算分頁':'預覽模式 · 請載入擴充功能'}</option>${tabs.map(t=>`<option value="${t.id}" ${String(t.id)===targetId?'selected':''}>${esc(t.site.name)} · ${esc(t.title||'')}</option>`).join('')}</select><button type="button" class="icon-button" data-action="refresh" aria-label="重新偵測網站">${icon('refresh',13)}</button></div>`;
 }
 function syncEyeState(){
-  const values=activeData(),legacyKc=values.lvcType==='keratoconus';
-  const modes={toric:values.toric===true,keratoconus:values.keratoconus===true||(values.keratoconus==null&&legacyKc)};
-  const lvc=!values.lvcType||legacyKc?'none':['none','myopic','hyperopic','rk','unknown'].includes(values.lvcType)?values.lvcType:'unknown';
-  app.querySelectorAll('[data-mode]').forEach(button=>button.setAttribute('aria-pressed',String(modes[button.dataset.mode])));
-  app.querySelectorAll('[data-lvc]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.lvc===lvc)));
-  const note=app.querySelector('.lvc-source-note');if(lvc==='unknown'&&!note){const message=document.createElement('p');message.className='lvc-source-note';message.textContent='來源未註明 LVC 類型，請選擇。';app.querySelector('.eye-state-panel')?.append(message);}else if(lvc!=='unknown')note?.remove();
+  syncEyeOptions(app,editor.data.eyes);
+  const options=app.querySelector('.eye-options');
+  if(options)localize(options);
 }
-function dataMarkup(){
-  const toric=!!activeData().toric;
+function dataMarkup(optionsOpen){
   const req=currentRequirements(),site=currentTab()?.site;
-  const numeric=new Set(FIELD_GROUPS.flatMap(g=>g.fields.map(f=>f[0])));
-  const common=['al','acd','lt','cct','wtw','k1','k2','target'];
-  const constants=new Set(['aConstant','lensFactor','exchangeAConstant','exchangeLensFactor']);
-  const siteKeys=[...new Set([...req.requiredKeys,...req.availableKeys,...req.requiredAny.flatMap(g=>g.keys)])].filter(k=>numeric.has(k));
-  const main=[...new Set([...common,...req.requiredKeys.filter(k=>numeric.has(k)&&!constants.has(k))])];
-  const extras=FIELD_GROUPS.map(g=>({...g,keys:g.fields.map(f=>f[0]).filter(k=>!main.includes(k)&&!constants.has(k)&&(showAllFields||!site||siteKeys.includes(k)))})).filter(g=>g.keys.length);
-  const anyNote=req.requiredAny.map(g=>g.keys.map(fieldLabel).join(' / ')).join('；');
+  const common=['al','k1','k2','acd','lt','cct','wtw','target'];
+  const constants=['aConstant','lensFactor','exchangeAConstant','exchangeLensFactor'];
+  const siteKeys=new Set([...req.requiredKeys,...req.availableKeys,...req.requiredAny.flatMap(g=>g.keys)]);
+  const main=[...new Set([...common,...req.requiredKeys.filter(k=>measurementKeys.has(k)&&!constants.includes(k))])];
+  const extras=FIELD_GROUPS.map(g=>({...g,keys:g.fields.map(f=>f[0]).filter(k=>!main.includes(k)&&!constants.includes(k)&&(showAllFields||!site||siteKeys.has(k)))})).filter(g=>g.keys.length);
   const manual=[...new Set([...(req.unmappedRequired||[]).map(r=>r.label),...req.fields.filter(r=>r.required&&r.manual).map(r=>fieldLabel(r.key))])];
-  return `${libraryPicker(library,editor.selection)}${patientFields()}${eyeStateMarkup({eye:editor.eye,values:activeData(),counts:{OD:measureCount('OD'),OS:measureCount('OS')}})}
-    <form id="biometry-form" role="tabpanel" aria-labelledby="eye-tab-${editor.eye}" data-toric="${toric}" aria-label="${editor.eye} 生物測量資料" autocomplete="off" novalidate>
-    <div class="section-caption measurement-heading"><span>${site?'測量值 · * 此站必填':'測量值'}</span><button type="button" class="field-visibility" id="all-fields" data-action="toggle-fields" aria-pressed="${showAllFields}" aria-describedby="field-visibility-help" title="顯示或隱藏目前網站未使用的額外欄位；不會選取或修改數據">${icon('gear',12)}顯示所有欄位</button></div>
-    <p id="field-visibility-help" class="field-visibility-help">${showAllFields?'所有支援欄位皆可展開。':'共用欄位與目前網站需要的欄位。'}</p>
+  const tableOptions={eyes:editor.data.eyes,settings,requirements:req,scope:transferScope};
+  const section=(id,title,keys)=>{
+    if(!keys.length)return '';
+    const open=keys.some(k=>req.requiredKeys.includes(k));
+    return `<details class="extra" data-section="${id}" ${open?'open':''}><summary>${title}<span>${icon('chevron',13)}</span></summary>${measurementTable(keys,tableOptions)}</details>`;
+  };
+  return `<div class="case-inputs">
+      ${importMarkup()}${patientFields(req.requiredKeys)}
+      <button type="button" class="field-visibility" id="all-fields" data-action="toggle-fields" aria-pressed="${showAllFields}" aria-describedby="field-visibility-help" title="顯示或隱藏目前網站未使用的額外欄位；不會選取或修改數據"><span>顯示所有欄位</span></button>
+      <span id="field-visibility-help" class="sr-only">${showAllFields?'所有支援欄位皆可展開。':'共用欄位與目前網站需要的欄位。'}</span>
+    </div>
+    <form id="biometry-form" aria-label="生物測量資料" autocomplete="off" novalidate>
     ${requirementsError?`<p class="dynamic-note">${esc(requirementsError)}</p>`:''}
     ${site?.id==='solver-toric'&&inventory?.prerequisite?.status!=='ready'?`<div class="dynamic-note">DGS Toric 需先完成球面 IOL 計算並在原站選 IOL Power。<button type="button" class="text-button" data-action="dgs-basic">先開基本輸入</button></div>`:''}
     ${manual.length?`<p class="dynamic-note">原站確認：${manual.map(esc).join('、')}</p>`:''}
-    <div class="field-grid core-fields ${main.length===8?'common-fields':''}">${main.map(inputField).join('')}</div>
-    ${extras.map(g=>extraSection(g.id==='core'?'其他基本欄位':g.title,g.keys,g.keys.some(k=>req.requiredKeys.includes(k)))).join('')}
-    ${lensMarkup({eye:editor.eye,data:editor.data,catalog:lensCatalog,inventory:lensInventoryTab===targetId?lensInventory:null,search:lensSearch,open:lensOpen})}${lensFeedbackMarkup()}
-    ${extraSection('IOL 常數 · 通常在原站選擇',[...constants].filter(k=>showAllFields||siteKeys.includes(k)))}
-    ${showAllFields||req.availableKeys.includes('biometer')?`<label class="field"><span>Biometer</span><input data-field="biometer" placeholder="預設：${esc(settings.defaultBiometer)}" value="${esc(activeData().biometer||'')}"/></label>`:''}
-    ${showAllFields||req.availableKeys.includes('posteriorBiometer')?`<label class="field"><span>後角膜測量儀器</span><input data-field="posteriorBiometer" placeholder="保留原站選項" value="${esc(activeData().posteriorBiometer||'')}"/></label>`:''}
-    </form>${reportSummaryMarkup(editor.data.report)}<div class="case-tools"><button class="text-button" data-action="save-measurement">${icon('save',13)} 保存為測量</button><button class="icon-button" data-action="export" title="匯出目前測量 JSON" aria-label="匯出目前測量 JSON">${icon('export',15)}</button><button class="icon-button danger-text" data-action="clear" title="清空工作副本" aria-label="清空工作副本">${icon('trash',15)}</button></div>`;
+    <div class="measurement-layout">
+      ${measurementTable(main,tableOptions,true)}
+      <div class="measurement-options">
+        ${eyeStateMarkup({eyes:editor.data.eyes,open:optionsOpen})}
+        ${extras.map(g=>section(g.id,g.id==='core'?'其他基本欄位':g.title,g.keys)).join('')}
+        ${lensMarkup(lensOptions())}${lensFeedbackMarkup()}
+        ${section('constants','IOL 常數 · 通常在原站選擇',constants.filter(k=>showAllFields||siteKeys.has(k)))}
+        ${section('devices','測量儀器',['biometer','posteriorBiometer'].filter(k=>showAllFields||siteKeys.has(k)))}
+      </div>
+    </div>
+    </form>${reportSummaryMarkup(editor.data.report)}<div class="case-tools"><button class="text-button" data-action="save-measurement">${icon('save',13)} 保存為測量</button><details class="import-advanced"><summary class="text-button">${icon('export',14)}匯出 JSON</summary><div><button class="text-button" data-action="export">目前測量</button><button class="text-button" data-action="export-parser">匯出 biometry-parser JSON</button></div></details><button class="icon-button danger-text" data-action="clear" title="清空工作副本" aria-label="清空工作副本">${icon('trash',15)}</button></div>`;
 }
 function lensFeedbackMarkup(){
   const value=lastLensFeedback;if(!value||value.tabId!==targetId||value.token!==editor.token)return '';
@@ -179,16 +273,18 @@ function lensFeedbackMarkup(){
   return `<p class="${warning?'dynamic-note':'small-note'}" role="status">${esc(value.text)}</p>`;
 }
 function importMarkup(){
-  const provider=settings.ocrProvider==='local'?`本機 PP-OCRv6 ${settings.localModel==='small'?'Small':'Tiny'}`:settings.ocrProvider==='gemini'?'Gemini VLM':'PaddleOCR API';
-  return `<div class="section-intro"><h1>匯入測量</h1><p>選擇來源，匯入後可直接在資料頁修改。</p></div>
-  <div class="import-methods"><button class="import-method" data-action="read-site" ${busy?'disabled':''}>${icon('copy',22)}<span><strong>複製網站</strong><small>讀取 ${esc(currentTab()?.site.name||'目前計算網站')} 的欄位</small></span>${icon('arrow',14)}</button>
-  <button class="import-method paste-image" id="paste-image-zone" data-action="focus-image-paste" aria-describedby="paste-image-help" ${busy?'disabled':''}>${icon('image',22)}<span><strong>貼上截圖</strong><small>截圖或複製圖片後，按 Ctrl + V</small></span><kbd>Ctrl+V</kbd></button>
-  <label class="import-method import-file" id="drop-zone"><input class="sr-only" id="ocr-files" type="file" accept="image/png,image/jpeg,image/webp,application/pdf" multiple ${busy?'disabled':''}>${icon('file',22)}<span><strong>PDF / 圖片</strong><small>上傳或拖入檔案 · PDF 可先選頁</small></span>${icon('import',14)}</label>
-  <div class="import-method json-method">${icon('json',22)}<span><strong>匯入 JSON</strong><small>biometry-parser、測量、病人資料庫或晶體對照</small></span><div class="json-import-actions"><label class="text-button import-file"><input class="sr-only" id="json-file" type="file" accept="application/json,.json" ${busy?'disabled':''}>${icon('file',13)}上傳 JSON</label><button type="button" class="text-button" data-action="paste-json" ${busy?'disabled':''}>${icon('copy',13)}貼上 JSON</button></div></div></div>
-  <p class="import-explanation" id="paste-image-help">Windows：Win + Shift + S 擷取需要的範圍，回到這裡按 Ctrl + V。</p>
-  <div class="import-status"><span class="provider-tag">${icon(settings.ocrProvider==='local'?'lock':'gear',12)}${esc(provider)}</span>${busy?'<button class="text-button" data-action="cancel-ocr">取消辨識</button>':'<button class="text-button" data-route="settings">辨識設定</button>'}</div>${importProgressMarkup(importProgress.state)}
-  <details class="extra capture-alternative"><summary>${icon('scan',14)}擷取目前網頁${icon('chevron',13)}</summary><p class="small-note">將目前可見的網頁畫面作為圖片辨識。計算網站的表單欄位請使用「複製網站」。</p><button class="button" data-action="screenshot" ${busy?'disabled':''}>${icon('scan',15)}擷取畫面</button></details>
-  <details class="extra import-advanced"><summary>${icon('json',14)}匯出與資料格式${icon('chevron',13)}</summary><p class="small-note">JSON 使用版本化格式，包含雙眼、單位、病人及多次測量。匯入資料庫時新增紀錄，保留原有資料。</p><button class="text-button" data-action="export-parser">${icon('export',14)}匯出 biometry-parser JSON</button><button class="text-button" data-action="export">${icon('export',14)}目前測量</button><button class="text-button" data-action="export-library">${icon('export',14)}全部病人與測量</button></details>`;
+  const disabled=busy?'disabled':'';
+  return `<div class="data-import">
+    <details class="file-options">
+      <summary class="button" title="可在資料頁直接按 Ctrl+V 貼上 JSON 或截圖">${icon('import',14)}<span>匯入資料</span>${icon('chevron',12)}</summary>
+      <div class="import-methods">
+        <label class="import-method"><input class="sr-only" id="data-files" type="file" accept="${importAccept}" multiple ${disabled}>${icon('file',16)}<span>選擇檔案<small>PDF、圖片或 JSON</small></span></label>
+        <button type="button" class="import-method" data-action="paste-data" ${disabled}>${icon('copy',16)}<span>貼上資料<small>截圖或 JSON</small></span><kbd>Ctrl+V</kbd></button>
+      </div>
+    </details>
+  </div>
+  ${ocrAbort?'<div class="import-status"><button type="button" class="text-button" data-action="cancel-ocr">取消辨識</button></div>':''}
+  ${importProgressMarkup(importProgress.state)}`;
 }
 function sitesMarkup(){
   const groups=siteFilter==='all'?FORMULA_GROUPS:FORMULA_GROUPS.filter(g=>g.id===siteFilter);
@@ -199,62 +295,179 @@ function sitesMarkup(){
     return `<section class="site-group"><h2>${esc(group.title)}<small>${sites.length}</small></h2><p>${esc(group.description)}</p>${sites.map(site=>`<article class="site-row"><div class="site-monogram">${site.name.startsWith('Barrett')?'B':site.name.startsWith('EVO')?'E':site.id.startsWith('solver')?'P':site.name[0]}</div><div><strong>${esc(site.name)}</strong><span>${esc(SITE_PURPOSES[site.id])}</span></div><button type="button" class="icon-button" data-open="${site.id}" aria-label="開啟 ${esc(site.name)}">${icon('external',15)}</button></article>`).join('')}</section>`;
   }).join('')||'<p class="empty-note">沒有符合的入口。</p>'}</div><details class="extra"><summary>已開啟的計算分頁 <span>${tabs.length}</span></summary><div class="open-tabs">${tabs.map(t=>`<button class="open-tab" data-focus-tab="${t.id}">${icon('sites',13)}<span>${esc(t.site.name)}</span>${icon('arrow',13)}</button>`).join('')||'<p class="small-note">尚未找到指定網站分頁。</p>'}</div></details><p class="small-note">相同入口可支援多種用途；IOL、特殊模式及最終計算在原網站選擇。</p>`;
 }
-function settingsMarkup(){return ocrSettingsMarkup()+`<details class="extra"><summary>水晶體選項與對照</summary><p class="small-note">內建 15 個入口的已核對選項與型號／群組對照；複製網站會保留所選品項，貼上時先選晶體再填量測。可收集本頁新選項及站別參數。</p><button type="button" class="button" data-action="collect-lenses">收集本頁晶體選項</button><button type="button" class="text-button" data-action="export-lenses">匯出晶體對照 JSON</button><p class="small-note">可從「匯入 → JSON」載入晶體對照檔。</p></details><details class="extra"><summary>原生合成驗收</summary><p class="small-note">用新分頁與獨立測試資料庫驗證 ${SITES.length} 個入口，完成後匯出欄位核對報告。請在未受 Chrome 接管干擾時手動啟動。</p><button type="button" class="button" data-action="installed-qa">開啟原生合成驗收</button></details>`;}
+function settingsMarkup(){return ocrSettingsMarkup()+`<details class="extra"><summary>水晶體選項與對照</summary><p class="small-note">內建 15 個入口的已核對選項與型號／群組對照；從網站讀取會保留所選品項，貼上時先選晶體再填量測。可收集本頁新選項及站別參數。</p><button type="button" class="button" data-action="collect-lenses">收集本頁晶體選項</button><button type="button" class="text-button" data-action="export-lenses">匯出晶體對照 JSON</button><label class="text-button import-file"><input type="file" accept=".json,application/json" class="sr-only" id="json-file" data-kind="lenses">${icon('import',13)}匯入晶體對照 JSON</label></details><details class="extra"><summary>原生合成驗收</summary><p class="small-note">用新分頁與獨立測試資料庫驗證 ${SITES.length} 個入口，完成後匯出欄位核對報告。請在未受 Chrome 接管干擾時手動啟動。</p><button type="button" class="button" data-action="installed-qa">開啟原生合成驗收</button></details>`;}
 function ocrSettingsMarkup(){return preferenceSettingsMarkup(settings);}
-function footerMarkup(){return `<footer class="action-footer"><div class="transfer-scope"><span>${!scopeExplicit&&currentTab()?.site.eyeMode==='both'?'自動雙眼':'傳輸眼別'}</span><div role="group" aria-label="網站傳輸眼別">${[['OD','OD'],['OS','OS'],['OU','OD+OS']].map(([v,label])=>`<button type="button" data-scope="${v}" aria-pressed="${transferScope===v}" ${busy||(v==='OU'&&currentTab()?.site.eyeMode!=='both')?'disabled':''}>${label}</button>`).join('')}</div></div><div class="save-line"><button class="text-button save-status-button" data-action="save" aria-label="儲存目前個案"><span id="save-status"></span></button><details class="transfer-options"><summary>傳輸選項</summary><label class="check-line"><input type="checkbox" id="transfer-identifiers" ${includeIdentifiers?'checked':''}>包含姓名／ID／醫師</label><label class="check-line"><input type="checkbox" id="transfer-lens" ${includeLens?'checked':''}>貼上已選水晶體</label><label class="check-line"><input type="checkbox" id="transfer-constants" ${includeConstants?'checked':''}>也貼上 IOL 常數</label></details></div><div class="footer-buttons"><button class="button" data-action="read-site" ${busy?'disabled':''}>${icon('copy',14)} 複製網站</button><button class="button primary" data-action="preview-fill" ${busy?'disabled':''}>貼上 ${scopeLabel()}${icon('arrow',14)}</button></div></footer>`;}
-function syncTransferScope(){transferScope=resolveTransferScope(currentTab()?.site,inventory,{requested:transferScope,explicit:scopeExplicit,activeEye:editor.eye});}
+function footerMarkup(){
+  const site=currentTab()?.site;
+  const choices=[['OD','OD'],['OS','OS'],['OU','OD+OS']].map(([value,label])=>
+    `<button type="button" data-scope="${value}" aria-pressed="${transferScope===value}"
+      ${busy||(value==='OU'&&site?.eyeMode!=='both')?'disabled':''}>${label}</button>`).join('');
+  return `<footer class="action-footer">
+    <div class="transfer-line">
+      <div class="transfer-scope"><span>網站眼別</span>
+        <div role="group" aria-label="網站傳輸眼別">${choices}</div>
+      </div>
+      <details class="transfer-options">
+        <summary title="傳輸選項" aria-label="傳輸選項">${icon('gear',14)}<span>選項</span></summary>
+        <div class="transfer-menu">
+          <label class="check-line"><input type="checkbox" id="transfer-identifiers" ${includeIdentifiers?'checked':''}>包含姓名／ID／醫師</label>
+          <label class="check-line"><input type="checkbox" id="transfer-lens" ${includeLens?'checked':''}>貼上已選水晶體</label>
+          <label class="check-line"><input type="checkbox" id="transfer-constants" ${includeConstants?'checked':''}>也貼上 IOL 常數</label>
+          <label class="check-line"><input type="checkbox" id="transfer-capture" ${autoCapture?'checked':''}>貼上後自動擷取結果</label>
+          <p class="capture-hint">本次 Chrome 工作階段共用，結果保存在本機。</p>
+          <button class="text-button save-status-button" data-action="save">${icon('save',13)}暫存工作副本</button>
+        </div>
+      </details>
+    </div>
+    <div class="draft-status" role="status"><span id="save-status"></span><button class="text-button" data-action="save">重試</button></div>
+    <div class="footer-buttons">
+      <button class="button" data-action="read-site" ${busy?'disabled':''}>${icon('copy',14)} 從網站讀取</button>
+      <button class="button primary" data-action="preview-fill" ${busy?'disabled':''}>貼到網站 ${scopeLabel()}${icon('arrow',14)}</button>
+    </div>
+  </footer>`;
+}
+function syncTransferScope(){
+  transferScope=resolveTransferScope(currentTab()?.site,inventory,{requested:transferScope,explicit:scopeExplicit,activeEye:editor.eye});
+  // Don't apply site defaults to the empty eye of a unilateral report.
+  if(!scopeExplicit&&transferScope==='OU'&&(editor.importId||editor.selection?.measurementId)){
+    const od=measureCount('OD')>0,os=measureCount('OS')>0;
+    if(od!==os)transferScope=od?'OD':'OS';
+  }
+}
 function render(){
   releaseReview();releaseReview=()=>{};
   syncTransferScope();
   const lensSection=app.querySelector('#lens-section');if(lensSection)lensOpen=lensSection.open;
   const scroll=app.querySelector('.panel-scroll')?.scrollTop||0;
-  app.innerHTML=`<section class="compact-panel" aria-label="Biometry-Clip"><header class="panel-brand"><span><img class="brand-icon" src="./icons/48.png" width="26" height="26" alt=""/><strong>Biometry-Clip</strong></span><div class="brand-actions"><span class="version">v${esc(extensionVersion)}</span>${floating?'':languageButtonMarkup()}</div></header><div class="panel-tabs" role="tablist" aria-label="功能分頁">${panelTabs.map(([r,i,label])=>`<button type="button" role="tab" id="tab-${r}" data-route="${r}" aria-selected="${route===r}" tabindex="${route===r?'0':'-1'}">${icon(i,15)}${label}</button>`).join('')}</div>${route==='results'?'':targetMarkup()}<main id="current-panel" role="tabpanel" aria-labelledby="tab-${route}" class="panel-scroll">${!platform.isExtension?'<div class="preview-note">介面預覽 · 網站讀寫需載入 Chrome 擴充功能</div>':''}${({data:dataMarkup,patients:()=>libraryMarkup(library,editor.selection),import:importMarkup,results:()=>resultHistory.markup(),sites:sitesMarkup,settings:settingsMarkup})[route]()}</main>${route==='data'||route==='import'?footerMarkup():`<footer class="quiet-footer"><span id="save-status"></span><button class="text-button" data-route="data">回到資料${icon('arrow',13)}</button></footer>`}</section>${floating?'':workbenchHelp(route)}<div id="toast" role="status" class="toast"></div><dialog id="review-dialog" aria-labelledby="dialog-title"></dialog>`;
+  const detailsOpen=app.querySelector('.patient-details')?.open;
+  const sameCase=renderedCaseToken===editor.token;
+  const optionsOpen=sameCase&&app.querySelector('.eye-options')?.open;
+  const openSections=new Set(sameCase?[...app.querySelectorAll('[data-section][open]')].map(el=>el.dataset.section):[]);
+  renderedCaseToken=editor.token;
+  const openTabs=app.querySelector('.open-tabs')?.parentElement.open;
+  const views={data:()=>dataMarkup(optionsOpen),patients:()=>managementMarkup(imports,library,editor,checkedImports,management),
+    results:()=>resultHistory.markup(),sites:sitesMarkup,settings:settingsMarkup};
+  const preferences=route==='settings';
+  app.innerHTML=`<section class="compact-panel" aria-label="Biometry-Clip">
+    <header class="panel-brand">
+      <span><img class="brand-icon" src="./icons/48.png" width="26" height="26" alt=""/><strong>Biometry-Clip</strong></span>
+      <div class="brand-actions"><span class="version">v${esc(extensionVersion)}</span>
+        <button type="button" class="icon-button settings-gear" id="tab-settings" data-route="settings" aria-pressed="${preferences}" title="設定" aria-label="設定">${icon('gear',17)}<span class="sr-only">設定</span></button>
+        ${floating?'':languageButtonMarkup()}
+      </div>
+    </header>
+    <div class="panel-tabs" role="tablist" aria-label="功能分頁">
+      ${panelTabs.map(([r,i,label])=>`<button type="button" role="tab" id="tab-${r}" data-route="${r}" aria-selected="${route===r}" tabindex="${route===r||preferences&&r==='data'?'0':'-1'}">${icon(i,15)}${label}</button>`).join('')}
+    </div>
+    ${route==='data'?targetMarkup():''}${activePatient()}
+    <main id="current-panel" ${preferences?'role="region" aria-label="設定"':`role="tabpanel" aria-labelledby="tab-${route}"`} class="panel-scroll">
+      ${!platform.isExtension?'<div class="preview-note">介面預覽 · 網站讀寫需載入 Chrome 擴充功能</div>':''}
+      ${views[route]()}
+    </main>
+    ${route==='data'?footerMarkup():`<footer class="quiet-footer"><span id="save-status"></span><button class="text-button" data-route="data">回到資料${icon('arrow',13)}</button><button type="button" class="button primary compact-fill" data-action="preview-fill" ${busy?'disabled':''}>貼上 ${scopeLabel()}</button></footer>`}
+  </section>${floating?'':workbenchHelp(route)}<div id="toast" role="status" class="toast"></div><dialog id="review-dialog" aria-labelledby="dialog-title"></dialog>`;
+  const details=app.querySelector('.patient-details');
+  if(detailsOpen&&details)details.open=true;
+  for(const el of app.querySelectorAll('[data-section]'))if(openSections.has(el.dataset.section))el.open=true;
+  const siteList=app.querySelector('.open-tabs');
+  if(openTabs&&siteList)siteList.parentElement.open=true;
   app.querySelector('.panel-scroll').scrollTop=scroll;
   bindEvents();updateStatus();if(Date.now()<toastUntil)paintToast();localize(app);
 }
 function navigate(next,focus=false){
-  if(!panelTabs.some(([key])=>key===next))return;
+  if(next!=='settings'&&!panelTabs.some(([key])=>key===next))return;
+  if(route==='patients'&&next!==route)resetManagement();
   route=next;pendingFill=null;render();app.querySelector('.panel-scroll').scrollTop=0;
   if(focus)document.querySelector(`#tab-${next}`).focus();
   if(next==='results')resultHistory.refresh();
 }
+function syncCapture(enabled){
+  autoCapture=enabled===true;
+  const input=app.querySelector('#transfer-capture');
+  if(input)input.checked=autoCapture;
+}
+function importDataFiles(files,{kind}={}){
+  if(busy||!files.length)return;
+  app.querySelector('.file-options').open=false;
+  try{
+    const {json,reports}=classifyImportFiles(files);
+    if(json)return loadJsonFile(json,kind);
+    return processFiles(reports);
+  }catch(error){toast(error.message,true);}
+}
+async function loadJsonFile(file,kind){
+  if(!file||busy)return;
+  const token=editor.token,guard=editor.guard;
+  try{
+    if(file.size>JSON_IMPORT_LIMIT)throw new Error('JSON 檔案上限為 10 MB。');
+    await importJsonText(await file.text(),{token,guard,kind});
+  }catch(error){toast(error.message,true);}
+}
 function bindEvents(){
+  if(route==='patients')bindManagement(app,management,checkedImports);
+  if(route==='results')resultHistory.bind(app);
   app.querySelector('#biometry-form')?.addEventListener('submit',e=>e.preventDefault());
+  // A disclosure near the footer can open entirely below the visible area.
+  for(const group of app.querySelectorAll('.measurement-options > details')){
+    group.addEventListener('toggle',()=>{
+      if(!group.open||document.activeElement!==group.querySelector('summary'))return;
+      const panel=group.closest('.panel-scroll'),viewport=panel.getBoundingClientRect(),box=group.getBoundingClientRect();
+      panel.scrollTop+=Math.max(0,Math.min(box.top-viewport.top,box.bottom-viewport.bottom+4));
+    });
+  }
   app.querySelectorAll('[data-field],[data-patient]').forEach(el=>{
     el.addEventListener('input',()=>{
       const value=el.type==='checkbox'?el.checked:el.value;
-      editor.edit(el.dataset.patient?{patient:{[el.dataset.patient]:value}}:{eyes:{[editor.eye]:{[el.dataset.field]:value}}});
+      editor.edit(el.dataset.patient?{patient:{[el.dataset.patient]:value}}:{eyes:{[el.dataset.side]:{[el.dataset.field]:value}}});
       el.removeAttribute('aria-invalid');
-      if(el.dataset.field==='toric')render();
     });
     el.addEventListener('blur',()=>{
-      const message=el.dataset.field?validateCase(editor.data).find(x=>x.startsWith(`${editor.eye} ${fieldLabel(el.dataset.field)}：`)):null;
+      const message=el.dataset.field?validateCase(editor.data).find(x=>x.startsWith(`${el.dataset.side} ${fieldLabel(el.dataset.field)}：`)):null;
       el.setAttribute('aria-invalid',String(!!message));if(message)toast(message,true);
-      queueMicrotask(()=>{if(needsRequirementRender&&!document.activeElement?.matches('[data-field],[data-patient]')){needsRequirementRender=false;render();}else syncFields();});
+      queueMicrotask(()=>{if(needsRequirementRender&&!document.activeElement?.matches('[data-field],[data-patient]')){needsRequirementRender=false;render();}else syncFields({controls:false});});
     });
   });
   app.querySelector('[role="tablist"]')?.addEventListener('keydown',event=>{
     if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
-    event.preventDefault();const routes=panelTabs.map(([key])=>key),i=routes.indexOf(route);
+    event.preventDefault();const routes=panelTabs.map(([key])=>key),i=routes.indexOf(event.target.closest('[data-route]')?.dataset.route||route);
     navigate(routes[event.key==='Home'?0:event.key==='End'?routes.length-1:(i+(event.key==='ArrowRight'?1:routes.length-1))%routes.length],true);
-  });
-  app.querySelector('.eye-choices[role="tablist"]')?.addEventListener('keydown',event=>{
-    if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
-    event.preventDefault();event.stopPropagation();const next=event.key==='Home'?'OD':event.key==='End'?'OS':editor.eye==='OD'?'OS':'OD';
-    if(next!==editor.eye)editor.setEye(next);app.querySelector(`[data-eye="${next}"]`)?.focus({preventScroll:true});
   });
   app.querySelector('#target-tab')?.addEventListener('change',event=>{targetId=event.target.value;inventory=null;lensInventory=null;lensInventoryTab='';scopeExplicit=false;eyeConfirmed=false;pendingFill=null;});
   app.querySelector('#target-tab')?.addEventListener('change',()=>refreshInventory(true));
   app.querySelector('#transfer-identifiers')?.addEventListener('change',event=>{includeIdentifiers=event.target.checked;});
   app.querySelector('#transfer-constants')?.addEventListener('change',event=>{includeConstants=event.target.checked;});
+  app.querySelector('#transfer-capture')?.addEventListener('change',async event=>{
+    const input=event.currentTarget,previous=autoCapture;
+    input.disabled=true;
+    syncCapture(input.checked);
+    try{await platform.setCaptureEnabled?.(autoCapture);}
+    catch{syncCapture(previous);toast('無法更新自動擷取設定。',true);}
+    finally{input.disabled=false;}
+  });
   app.querySelector('#transfer-lens')?.addEventListener('change',event=>{includeLens=event.target.checked;});
   app.querySelector('#lens-section')?.addEventListener('toggle',event=>{lensOpen=event.currentTarget.open;});
-  app.querySelector('#lens-search')?.addEventListener('input',event=>{lensSearch=event.target.value;updateLensControls(app.querySelector('#lens-section'),{eye:editor.eye,data:editor.data,catalog:lensCatalog,inventory:lensInventoryTab===targetId?lensInventory:null,search:lensSearch});});
-  app.querySelector('#lens-picker')?.addEventListener('change',async event=>{try{const entry=lensCatalog.entries.find(item=>item.id===event.target.value);if(!entry)return;editor.edit(lensPatchFromEntry(entry,editor.eye));await editor.flush();render();toast('已選擇水晶體，可直接貼上已核對的公式對應選項。');}catch(error){toast(error.message,true);}});
-  app.querySelector('#lens-source-picker')?.addEventListener('change',async event=>{try{if(event.target.value==='')return;const snapshot=lensInventory?.snapshots?.[Number(event.target.value)];if(!snapshot||lensInventoryTab!==targetId)return;editor.edit(lensPatchFromSource(snapshot,editor.eye,lensCatalog));await editor.flush();render();toast('已複製指定來源的水晶體。');}catch(error){toast(error.message,true);}});
-
-  app.querySelector('#patient-picker')?.addEventListener('change',event=>{const id=event.target.value;if(id)requestSelection(id,null);else render();});
-  app.querySelector('#measurement-picker')?.addEventListener('change',event=>{const id=event.target.value;if(id)requestSelection(editor.selection?.patientId,id);else render();});
+  app.querySelector('#lens-search')?.addEventListener('input',event=>{
+    lensSearch=event.target.value;
+    updateLensControls(app.querySelector('#lens-section'),lensOptions());
+  });
+  app.querySelector('#lens-section')?.addEventListener('change',async event=>{
+    const {id,value,dataset:{side}}=event.target;
+    if(!side||!value)return;
+    try{
+      const fromSite=id===`lens-source-picker-${side}`;
+      if(fromSite){
+        const snapshot=lensInventory?.snapshots?.[Number(value)];
+        if(!snapshot||lensInventoryTab!==targetId)return;
+        editor.edit(lensPatchFromSource(snapshot,side,lensCatalog));
+      }else{
+        const entry=lensCatalog.entries.find(item=>item.id===value);
+        if(!entry)return;
+        editor.edit(lensPatchFromEntry(entry,side));
+      }
+      await editor.flush();render();
+      toast(fromSite?'已複製指定來源的水晶體。':'已選擇水晶體，可直接貼上已核對的公式對應選項。');
+    }catch(error){toast(error.message,true);}
+  });
   app.querySelectorAll('[data-select-measurement],[data-select-all-measurements]').forEach(input=>input.addEventListener('change',()=>{
     const patientId=input.dataset.patientId||input.dataset.selectAllMeasurements;
     const boxes=[...app.querySelectorAll('[data-select-measurement]')].filter(item=>item.dataset.patientId===patientId);
@@ -269,39 +482,87 @@ function bindEvents(){
     const next=document.createElement('template');next.innerHTML=sitesMarkup();
     app.querySelector('#site-results').replaceChildren(...next.content.querySelector('#site-results').childNodes);
   });
-  app.querySelector('#ocr-files')?.addEventListener('change',event=>{const files=[...event.target.files];event.target.value='';processFiles(files);});
-  app.querySelector('#json-file')?.addEventListener('change',async event=>{
-    try{const token=editor.token,guard=editor.guard,file=event.target.files[0];event.target.value='';if(!file)return;if(file.size>JSON_IMPORT_LIMIT)throw new Error('JSON 檔案上限為 10 MB。');await importJsonText(await file.text(),{token,guard});}catch(error){toast(error.message,true);}
+  app.querySelector('#data-files')?.addEventListener('change',event=>{
+    const files=[...event.target.files];event.target.value='';importDataFiles(files);
   });
-  const drop=app.querySelector('#drop-zone');
+  app.querySelector('#json-file')?.addEventListener('change',event=>{
+    const input=event.target,file=input.files[0];input.value='';
+    const menu=input.closest('.backup-options');
+    if(menu)menu.open=false;
+    loadJsonFile(file,input.dataset.kind);
+  });
+  const drop=route==='data'?app.querySelector('.panel-scroll'):null;
   drop?.addEventListener('dragover',event=>{event.preventDefault();drop.classList.add('drag-over');});
   drop?.addEventListener('dragleave',()=>drop.classList.remove('drag-over'));
-  drop?.addEventListener('drop',event=>{event.preventDefault();drop.classList.remove('drag-over');if(!busy)processFiles([...event.dataTransfer.files]);});
+  drop?.addEventListener('drop',event=>{
+    event.preventDefault();drop.classList.remove('drag-over');
+    importDataFiles([...event.dataTransfer.files],{kind:'measurement'});
+  });
   app.querySelector('#settings-form')?.addEventListener('submit',async event=>{
     event.preventDefault();const next={...platform.defaultSettings,...Object.fromEntries(new FormData(event.currentTarget))};
     try{Object.assign(next,transferSettings(next,{strict:true}));await platform.requestCloudPermission(next);await platform.saveSettings(next);settings=next;toast('偏好與辨識設定已儲存。');}catch(error){toast(error.message,true);}
   });
 }
 
+function dismissRecordPicker(event){
+  if(!event.target.closest?.('.active-patient,#record-picker')&&app.querySelector('#record-picker:not([hidden])'))setRecordPicker(false);
+  if(!toastError&&event.target.closest?.('.file-options,.transfer-options,.import-advanced,.backup-options')){
+    toastUntil=0;app.querySelector('#toast')?.classList.remove('visible');
+  }
+  for(const menu of app.querySelectorAll('.file-options[open],.backup-options[open],.import-advanced[open],.transfer-options[open]')){
+    if(!menu.contains(event.target))menu.open=false;
+  }
+}
+document.addEventListener('click',dismissRecordPicker,true);
+document.addEventListener('focusin',dismissRecordPicker);
+app.addEventListener('keydown',event=>{
+  if(event.key==='Escape'&&!event.isComposing){
+    const menu=app.querySelector('.file-options[open],.backup-options[open],.import-advanced[open],.transfer-options[open]');
+    if(menu){event.preventDefault();menu.open=false;menu.querySelector('summary').focus();return;}
+  }
+  if(event.key!=='Escape'||!app.querySelector('#record-picker:not([hidden])'))return;
+  event.preventDefault();
+  setRecordPicker(false);
+  app.querySelector('.active-patient').focus();
+});
 app.addEventListener('click',async event=>{
   const button=event.target.closest('button');if(!button)return;
   if(button.dataset.action==='toggle-language'){applyLanguage(getLanguage()==='en'?'zh-TW':'en');try{await platform.saveLanguage?.(getLanguage());}catch{toast('無法儲存語言偏好，請重試。',true);}return;}
+  if(button.classList.contains('active-patient')){
+    const collapsed=floating&&window.innerHeight<=90;
+    if(collapsed)platform.showFloating(hostTabId).catch(error=>toast(error.message,true));
+    setRecordPicker(collapsed||button.getAttribute('aria-expanded')!=='true');
+    return;
+  }
+  if(button.closest('#record-picker')){
+    setRecordPicker(false);
+    app.querySelector('.active-patient').focus({preventScroll:true});
+    if(button.getAttribute('aria-current')==='true')return;
+    if(button.dataset.route==='patients')resetManagement();
+  }
   if(button.dataset.route)return navigate(button.dataset.route);
-  if(button.dataset.eye){editor.setEye(button.dataset.eye);app.querySelector(`[data-eye="${editor.eye}"]`)?.focus({preventScroll:true});return;}
+  const {side}=button.dataset;
   if(['toric','keratoconus'].includes(button.dataset.mode)){
-    const key=button.dataset.mode,values=activeData(),legacy=values.lvcType==='keratoconus';
+    const key=button.dataset.mode,values=editor.data.eyes[side],legacy=values.lvcType==='keratoconus';
     const selected=key==='toric'?values.toric===true:values.keratoconus===true||(values.keratoconus==null&&legacy);
     const patch={[key]:!selected};
     if(legacy){patch.lvcType='none';if(key==='toric'&&values.keratoconus==null)patch.keratoconus=true;}
-    editor.edit({eyes:{[editor.eye]:patch}});render();app.querySelector(`[data-mode="${key}"]`)?.focus({preventScroll:true});return;
+    editor.edit({eyes:{[side]:patch}});render();app.querySelector(`[data-mode="${key}"][data-side="${side}"]`)?.focus({preventScroll:true});return;
   }
   if(['none','myopic','hyperopic','rk'].includes(button.dataset.lvc)){
-    const value=button.dataset.lvc,values=activeData(),patch={lvcType:value};
+    const value=button.dataset.lvc,values=editor.data.eyes[side],patch={lvcType:value};
     if(values.lvcType==='keratoconus'&&values.keratoconus==null)patch.keratoconus=true;
-    editor.edit({eyes:{[editor.eye]:patch}});render();app.querySelector(`[data-lvc="${value}"]`)?.focus({preventScroll:true});return;
+    editor.edit({eyes:{[side]:patch}});render();app.querySelector(`[data-lvc="${value}"][data-side="${side}"]`)?.focus({preventScroll:true});return;
   }
-  if(button.dataset.scope){scopeExplicit=true;transferScope=button.dataset.scope;if(transferScope!=='OU'&&editor.eye!==transferScope)editor.setEye(transferScope);eyeConfirmed=false;pendingFill=null;render();return;}
+  if(button.dataset.scope){
+    scopeExplicit=true;transferScope=button.dataset.scope;eyeConfirmed=false;pendingFill=null;
+    if(transferScope!=='OU'&&editor.eye!==transferScope)editor.setEye(transferScope);
+    else render();
+    app.querySelector(`[data-scope="${transferScope}"]`)?.focus({preventScroll:true});
+    return;
+  }
   try{
+    if(button.dataset.loadImport)return await requestSelection(button.dataset.loadImport,null,false,'temporary');
     if(button.dataset.editPatient)return showEditPatientDialog(button.dataset.editPatient);
     if(button.dataset.deletePatient)return showDeleteRecordsDialog(button.dataset.deletePatient);
     if(button.dataset.deleteMeasurement)return showDeleteRecordsDialog(button.dataset.patientId,[button.dataset.deleteMeasurement]);
@@ -314,25 +575,24 @@ app.addEventListener('click',async event=>{
     if(button.dataset.focusTab){await editor.flush();await chrome.tabs.update(Number(button.dataset.focusTab),{active:true});await platform.showFloating(Number(button.dataset.focusTab));return;}
     switch(button.dataset.action){
       case 'toggle-fields':showAllFields=!showAllFields;render();app.querySelector('#all-fields')?.focus({preventScroll:true});break;
-      case 'clear-lens':{const keys=['iolSourceSite','iolSourceValue','iolSourceLabel','iolSourceControl','iolSourceManufacturer','iolSourceRole','iolCatalogId'];editor.edit({eyes:{[editor.eye]:Object.fromEntries(keys.map(key=>[key,'']))}});await editor.flush();render();toast('已清除目前眼的晶體選擇。');break;}
+      case 'clear-lens':{const keys=['iolSourceSite','iolSourceValue','iolSourceLabel','iolSourceControl','iolSourceManufacturer','iolSourceRole','iolCatalogId'];editor.edit({eyes:{[side]:Object.fromEntries(keys.map(key=>[key,'']))}});await editor.flush();render();toast('已清除目前眼的晶體選擇。');break;}
       case 'collect-lenses':{await refreshTabs();if(!targetId)throw new Error('請先選擇計算網站分頁。');const tab=targetId,token=editor.token;busy=true;render();try{const captured=await platform.readLensOptions(tab,{collect:true,eye:transferScope});if(tab!==targetId||token!==editor.token)throw new Error('個案或分頁已切換，已取消收集。');const snapshots=captured.snapshots||[captured];if(!snapshots.some(item=>item.status==='read'))throw new Error('未讀到可唯一確認的晶體控制；請先完成原站必要選擇。');await platform.collectLensSnapshot(captured);lensCatalog=await platform.loadLensCatalog();lensInventory=captured;lensInventoryTab=tab;toast(`已保存 ${snapshots.reduce((n,item)=>n+(item.options?.length||0),0)} 個本站晶體選項及站別參數。`);}finally{busy=false;render();}break;}
       case 'export-lenses':{const document=await platform.loadLensCatalog();if(!document.sources.length)throw new Error('請先收集網站晶體選項或匯入晶體對照檔。');downloadJson(document,'biometry-lens-catalog.json');toast('已匯出晶體選項與網站參數。');break;}
       case 'dgs-basic':await editor.flush();await platform.openSite(SITES.find(site=>site.id==='solver-regular'));break;
       case 'installed-qa':await editor.flush();if(!platform.isExtension)throw new Error('請先載入 Chrome 擴充功能。');await chrome.tabs.create({url:chrome.runtime.getURL(`index.html?view=qa&cylinderConvention=${['minus','plus','preserve'].includes(settings.cylinderConvention)?settings.cylinderConvention:'minus'}`)});break;
       case 'refresh':await refreshTabs();await refreshInventory(true);render();break;
-      case 'save':await editor.flush();toast('已儲存，可切換至其他網站分頁。');break;
+      case 'save':await editor.flush();toast(editor.selection?.measurementId&&!draftMatchesSaved()?'工作副本已暫存，歷史測量尚未更新。':'已儲存，可切換至其他網站分頁。');break;
       case 'create-patient':showPatientDialog();break;
-      case 'save-measurement':await showMeasurementDialog();break;
-      case 'new-measurement':if(editor.selection?.patientId)await requestSelection(editor.selection.patientId,null);else showPatientDialog();break;
+      case 'save-measurement':if(editor.importId)await manageImports([editor.importId]);else await showMeasurementDialog();break;
+      case 'archive-imports':case 'remove-imports':
+        await manageImports(imports.filter(item=>checkedImports.has(item.id)).map(item=>item.id),button.dataset.action==='remove-imports');break;
       case 'export-library':{
-        const records=await platform.loadLibrary();const url=URL.createObjectURL(new Blob([JSON.stringify(exportLibraryDocument(records),null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='biometry-patients.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('已匯出所有病人與測量備份。');break;
+        const records=await platform.loadLibrary();const url=URL.createObjectURL(new Blob([JSON.stringify(exportLibraryDocument(records))],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='biometry-patients.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('已匯出所有病人與測量備份。');break;
       }
       case 'read-site':await readSite();break;
       case 'preview-fill':await previewFill();break;
       case 'cancel-ocr':ocrAbort?.abort();break;
-      case 'focus-image-paste':document.querySelector('#paste-image-zone')?.focus();toast('請按 Ctrl+V 貼上剛截取或複製的圖片。');break;
-      case 'paste-json':showJsonPasteDialog();break;
-      case 'screenshot':await previewScreenshot();break;
+      case 'paste-data':app.querySelector('.file-options').open=false;app.querySelector('.file-options summary').focus();showPasteDialog();break;
       case 'export':{
         await editor.flush();const url=URL.createObjectURL(new Blob([JSON.stringify(exportCaseDocument(editor.data),null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='biometry-case.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('已匯出本次個案。');break;
       }
@@ -361,16 +621,19 @@ async function refreshInventory(redraw=false){
     const changed=old!==currentRequirements().signature||previousScope!==transferScope;
     if((changed||redraw)&&!document.querySelector('#review-dialog')?.open){
       if(!document.activeElement?.matches('[data-field],[data-patient]'))render();
-      else{needsRequirementRender=true;for(const input of app.querySelectorAll('[data-field]')){const required=currentRequirements().requiredKeys.includes(input.dataset.field);input.required=required;input.setAttribute('aria-required',String(required));}}
+      else{needsRequirementRender=true;syncRequiredFields();}
     }
   }catch(error){requirementsError='即時偵測暫不可用，依已核對的網站欄位提示。';if(redraw)toast(error.message,true);}
   finally{inspectionRunning=false;}
 }
 function draftMatchesSaved(){
+  if(editor.importId)return true; // flush() updates the temporary record before switching.
   const {patient,measurement}=selectedRecord(library,editor.selection);
   if(!measurement){const baseline=patient?.patient||emptyCase().patient;return !hasDraftMeasurements()&&PATIENT_FIELDS.every(k=>(editor.data.patient[k]??'')===(baseline[k]??''));}
   const current=editor.data;
-  return JSON.stringify(current.eyes)===JSON.stringify(measurement.eyes)&&JSON.stringify(current.patient)===JSON.stringify(measurement.patient);
+  // A storage change in another Chrome window can reorder object keys.
+  return PATIENT_FIELDS.every(key=>current.patient[key]===measurement.patient[key])&&
+    ['OD','OS'].every(eye=>EYE_FIELDS.every(key=>current.eyes[eye][key]===measurement.eyes[eye][key]));
 }
 async function requestSelection(patientId,measurementId,confirmed=false,intent='load'){
   if(!patientId)return;
@@ -383,8 +646,10 @@ async function requestSelection(patientId,measurementId,confirmed=false,intent='
     const guard=editor.guard,token=editor.token;
     await editor.flush();
     if(guard!==editor.guard||token!==editor.token)throw new Error('工作副本已更新，請重新選擇測量。');
-    const record=measurementId?await platform.selectMeasurement(patientId,measurementId,editor.token,editor.revision):await platform.activatePatient(patientId,editor.token,editor.revision);
-    editor.accept(record,'reset');measurementEditId=intent==='edit'?measurementId:'';closeDialog();navigate('data');if(measurementEditId)toast('已帶入編輯；修改欄位後按保存即可更新這筆測量。');await refreshInventory();
+    const record=intent==='temporary'?await platform.selectImport({id:patientId,caseToken:token,revision:editor.revision}):
+      measurementId?await platform.selectMeasurement(patientId,measurementId,editor.token,editor.revision):await platform.activatePatient(patientId,editor.token,editor.revision);
+    editor.accept(record,'reset');measurementEditId=intent==='edit'?measurementId:'';closeDialog();navigate('data');
+    if(measurementEditId)toast('已帶入編輯；修改欄位後按保存即可更新這筆測量。');await refreshInventory();
   }catch(error){toast(error.message,true);}
 }
 async function showEditPatientDialog(patientId){
@@ -448,11 +713,41 @@ function showPatientDialog(){
   };
 }
 async function showMeasurementDialog(){
+  const requested=editor.guard;
   await editor.flush();acceptLibrary(await platform.loadLibrary());
+  if(requested!==editor.guard)throw new Error('工作副本已變更，請重新保存。');
   const token=editor.token,guard=editor.guard,libraryRevision=library.revision,{patient,measurement}=selectedRecord(library,editor.selection),data=editor.data;
   const editing=measurement?.id===measurementEditId;
-  const label=editing?measurement.label:`${translate('測量')} ${new Intl.DateTimeFormat(getLanguage(),{timeZone:'Asia/Taipei',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date())}`;
-  showDialog('保存目前測量',`<p class="dialog-source">${patient?`<span data-i18n-skip>${esc(patientLabel(patient))}</span>`:'將從目前個案資訊新增病人'}</p>${!patient?`<label class="field"><span>病人 ID / 代號</span><input id="save-patient-id" value="${esc(data.patient.patientId)}"/></label><label class="field"><span>姓名 / 代稱</span><input id="save-patient-name" value="${esc(data.patient.name)}"/></label>`:''}<label class="field"><span>測量名稱</span><input id="measurement-label" value="${esc(label)}"/></label><label class="field"><span>測量日期時間</span><input id="measurement-at" type="datetime-local" value="${localDateTime(editing?measurement.measuredAt:undefined)}"/></label><label class="field"><span>來源 / 儀器</span><input id="measurement-source" value="${esc(draftSource || translate('手動輸入'))}"/></label>${measurement?`<label class="check-line"><input id="overwrite-measurement" type="checkbox" ${editing?'checked':''}/>更新目前這筆測量（取消勾選會另存新測量）</label>`:''}<p class="small-note">同一筆紀錄同時保存 OD 與 OS。保存後可隨時帶入任一公式。</p><div class="dialog-actions"><button class="button" data-close>取消</button><button class="button primary" id="save-measurement-confirm">保存測量</button></div>`);
+  const newLabel=`${translate('測量')} ${new Intl.DateTimeFormat(getLanguage(),{timeZone:'Asia/Taipei',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date())}`;
+  const newTime=localDateTime(),originalTime=measurement&&localDateTime(measurement.measuredAt);
+  const saveMode=measurement?`<fieldset class="measurement-save-mode">
+    <legend>保存方式</legend>
+    <label><input type="radio" name="save-mode" id="new-measurement-copy" ${editing?'':'checked'}/>
+      <span><strong>另存新測量</strong><small>保留原紀錄。</small></span></label>
+    <label><input type="radio" name="save-mode" id="overwrite-measurement" ${editing?'checked':''}/>
+      <span><strong>更新原測量</strong><small>將覆寫這筆雙眼紀錄</small>
+      <small data-i18n-skip>${esc(measurementReference(measurement.id))} · ${esc(measurement.label)}</small></span></label>
+  </fieldset>`:'';
+  showDialog('保存目前測量',`
+    <p class="dialog-source">${patient?`<span data-i18n-skip>${esc(patientLabel(patient))}</span>`:'將從目前個案資訊新增病人'}</p>
+    ${saveMode}
+    ${!patient?`<label class="field"><span>病人 ID / 代號</span><input id="save-patient-id" value="${esc(data.patient.patientId)}"/></label><label class="field"><span>姓名 / 代稱</span><input id="save-patient-name" value="${esc(data.patient.name)}"/></label>`:''}
+    <label class="field"><span>測量名稱</span><input id="measurement-label" value="${esc(editing?measurement.label:newLabel)}"/></label>
+    <label class="field"><span>測量日期時間</span><input id="measurement-at" type="datetime-local" value="${editing?originalTime:newTime}"/></label>
+    <label class="field"><span>來源 / 儀器</span><input id="measurement-source" value="${esc(draftSource || translate('手動輸入'))}"/></label>
+    <p class="small-note">同一筆紀錄同時保存 OD 與 OS。保存後可隨時帶入任一公式。</p>
+    <div class="dialog-actions"><button class="button" data-close>取消</button>
+    <button class="button primary" id="save-measurement-confirm">${measurement?(editing?'更新原測量':'另存新測量'):'保存測量'}</button></div>`);
+  document.querySelector('.measurement-save-mode')?.addEventListener('change',()=>{
+    const update=document.querySelector('#overwrite-measurement').checked;
+    const label=document.querySelector('#measurement-label'),at=document.querySelector('#measurement-at');
+    // Only swap defaults. Preserve names or dates the user already typed.
+    if(label.value===(update?newLabel:measurement.label))label.value=update?measurement.label:newLabel;
+    if(at.value===(update?newTime:originalTime))at.value=update?originalTime:newTime;
+    const confirm=document.querySelector('#save-measurement-confirm');
+    confirm.textContent=update?'更新原測量':'另存新測量';
+    localize(confirm);
+  });
   document.querySelector('#save-measurement-confirm').onclick=async event=>{
     if(token!==editor.token||guard!==editor.guard)return toast('工作副本已更新，請關閉後重新核對。',true);
     const errors=validateCase(editor.data);if(errors.length)return toast(errors[0],true);
@@ -468,33 +763,114 @@ async function showMeasurementDialog(){
       if(!patientId){const created=await platform.createPatient({...data.patient,...newIdentity});patientId=created.patient.id;acceptLibrary(created.library);if(token!==editor.token||guard!==editor.guard)throw new Error('工作副本已變更，請重新保存。');editor.edit({patient:newIdentity});await editor.flush();}
       if(token!==editor.token)throw new Error('工作副本已切換，請重新保存。');
       const saveToken=editor.token,saveRevision=editor.revision,saveGuard=editor.guard;
-      const result=await platform.saveMeasurement({patientId,label,measuredAt:new Date(at).toISOString(),source,measurementId:overwrite?measurement.id:undefined,expectedLibraryRevision:overwrite?libraryRevision:undefined,caseToken:saveToken,revision:saveRevision,data:editor.data});
+      const measuredAt=overwrite&&at===originalTime?measurement.measuredAt:new Date(at).toISOString();
+      const result=await platform.saveMeasurement({patientId,label,measuredAt,source,measurementId:overwrite?measurement.id:undefined,expectedLibraryRevision:overwrite?libraryRevision:undefined,caseToken:saveToken,revision:saveRevision,data:editor.data});
       saved=true;acceptLibrary(result.library);
       if(saveToken!==editor.token||saveRevision!==editor.revision||saveGuard!==editor.guard){closeDialog();render();return toast('測量已保存；工作副本已更新，未自動切換。');}
-      const record=await platform.selectMeasurement(patientId,result.measurement.id,saveToken,saveRevision);editor.accept(record,'reset');closeDialog();render();toast('已保存測量；原有歷史紀錄保持獨立。');
-    }catch(error){toast(saved?'測量已保存，但未能切換；可從病人分頁重新帶入。':error.message,true);event.target.disabled=false;}
+      const record=await platform.selectMeasurement(patientId,result.measurement.id,saveToken,saveRevision);editor.accept(record,'reset');closeDialog();render();toast(overwrite?'已更新原測量。':'已保存測量；原有歷史紀錄保持獨立。');
+    }catch(error){toast(saved?'測量已保存，但未能切換；可從管理分頁重新帶入。':error.message,true);event.target.disabled=false;}
   };
 }
-async function importJsonText(content,{token=editor.token,guard=editor.guard}={}){
+async function manageImports(ids,remove=false){
+  if(!ids.length)return;
+  const guard=editor.guard,caseToken=editor.token;
+  await editor.flush();
+  const revision=editor.revision;
+  const [entries,latest]=await Promise.all([platform.loadImports(),platform.loadLibrary()]);
+  const records=ids.map(id=>entries.find(item=>item.id===id));
+  if(records.some(item=>!item)||guard!==editor.guard||revision!==editor.revision)throw new Error('暫存紀錄已變更，請重新選取。');
+  acceptLibrary(latest);
+  const expectedLibraryRevision=library.revision;
+  showDialog(remove?'刪除暫存紀錄':'歸戶並保存',importActionMarkup(records,library.patients,remove));
+  const confirm=document.querySelector('#confirm-import-action');
+  if(!confirm)return;
+  const target=document.querySelector('#filing-patient');
+  if(target)target.onchange=()=>{document.querySelector('#filing-new').hidden=target.value!=='new';};
+  confirm.onclick=async()=>{
+    if(guard!==editor.guard||revision!==editor.revision)return toast('暫存紀錄已變更，請重新選取。',true);
+    confirm.disabled=true;
+    try{
+      let message,warning=false,linkFailed=false;
+      if(remove){
+        const record=await platform.removeImports({ids,caseToken,revision});
+        linkFailed=record.resultLinkFailed;
+        editor.accept(record);
+        message='已刪除所選暫存紀錄。';
+      }else{
+        if(!target.value)throw new Error('請選擇一位病人，或輸入病人 ID／代稱。');
+        const destination=target.value==='new'?{patient:{
+          patientId:document.querySelector('#filing-id').value.trim(),name:document.querySelector('#filing-name').value.trim(),
+        }}:{patientId:target.value};
+        const result=await platform.importMeasurements({...destination,importIds:ids,caseToken,revision,expectedLibraryRevision});
+        acceptLibrary(result.library);
+        if(result.session)editor.accept(result.session);
+        warning=!!result.cleanupFailed;
+        linkFailed=result.resultLinkFailed;
+        message=warning?'已保存至本機，但暫存紀錄未移除。請勿重複保存。':
+          `已保存 ${result.importedCount} 筆測量，略過 ${result.skippedDuplicateCount} 筆重複紀錄。`;
+      }
+      if(!warning){
+        const remaining=imports.filter(item=>!ids.includes(item.id));
+        if(!remaining.length)resetManagement('saved');
+        acceptImports(remaining);
+      }
+      closeDialog();render();toast(linkFailed?'暫存已處理，但計算紀錄關聯未更新，請至結果頁重新核對。':message,warning||linkFailed);
+    }catch(error){confirm.disabled=false;toast(error.message,true);}
+  };
+}
+
+async function stageMeasurements(measurements,{token,guard},warnings=[]){
+  await editor.flush();
+  if(token!==editor.token||guard!==editor.guard)throw new Error('個案已變更，已取消這次匯入。');
+  const preserveDraft=draftMatchesSaved()?undefined:{label:translate('先前工作副本'),source:draftSource};
+  const record=await platform.stageImports({measurements,caseToken:token,revision:editor.revision,preserveDraft});
+  editor.accept(record);
+  if(record.caseToken!==editor.token)return;
+  closeDialog();navigate('data');
+  // The patient bar already shows the active temporary exam. Keep the values
+  // visible immediately after a routine import, including on the narrow panel.
+  if(measurements.length===1&&!preserveDraft&&!warnings?.length){
+    app.querySelector('#toast').textContent=translate('已獨立暫存，可在「管理」切換或歸戶。');
+    return;
+  }
+  const status=measurements.length===1?'已獨立暫存，可在「管理」切換或歸戶。':`已分別暫存 ${measurements.length} 筆，已帶入第一筆。`;
+  toast([status,...(preserveDraft?['先前修改也已暫存。']:[]),...new Set(warnings)].map(value=>translate(value)).join(' '));
+}
+
+function jsonMeasurement(parsed,document){
+  const pages=Array.isArray(document?.pages)?document.pages.filter(page=>Number.isSafeInteger(page)&&page>0):[];
+  const source=document?'VGHKS-bot':parsed.source||'Biometry-Clip';
+  const label=typeof document?.label==='string'?document.label.trim().slice(0,150):'';
+  return {
+    label:label||(document?'VGHKS-bot PDF':source+' JSON'),
+    source:pages.length?`VGHKS-bot · p.${[...new Set(pages)].sort((a,b)=>a-b).join(',')}`:source,
+    measuredAt:parsed.measurementDate?`${parsed.measurementDate}T00:00:00.000Z`:'',
+    data:parsed.data,
+  };
+}
+
+async function importJsonText(content,{token=editor.token,guard=editor.guard,kind}={}){
   if(token!==editor.token||guard!==editor.guard)throw new Error('個案已變更，已取消這次匯入。');
   if(content.length>JSON_IMPORT_LIMIT||new Blob([content]).size>JSON_IMPORT_LIMIT)throw new Error('JSON 檔案上限為 10 MB。');
   let value;try{value=JSON.parse(content.replace(/^\uFEFF/,''));}catch{throw new Error('JSON 無法解析，未匯入。');}
-  if(value?.format==='biometry-lens-catalog'){
+  const lenses=value?.format==='biometry-lens-catalog';
+  if(kind==='lenses'&&!lenses)throw new Error('請選擇晶體對照 JSON。');
+  if(lenses&&kind&&kind!=='lenses')throw new Error('請至設定匯入晶體對照。');
+  if(lenses){
     const catalog=parseLensCatalogDocument(value);await platform.saveLensCatalog(catalog);lensCatalog=await platform.loadLensCatalog();closeDialog();toast(`已匯入 ${catalog.sources.length} 站晶體選項、${catalog.entries.length} 筆精確對照。`);return;
   }
   const parsed=parseInterchange(value);
+  if(kind==='library'&&parsed.kind!=='library')throw new Error('請選擇病人資料庫備份。');
+  if(kind==='measurement'&&parsed.kind==='library')throw new Error('請至管理的已保存頁匯入備份。');
   if(parsed.kind==='library'){
     const result=await platform.importPatients(parsed.data.patients,library.revision);acceptLibrary(result.library);
-    if(token===editor.token&&guard===editor.guard){closeDialog();navigate('patients');}
+    if(token===editor.token&&guard===editor.guard){closeDialog();resetManagement('saved');navigate('patients');}
     toast(`已新增 ${result.imported.length} 位病人的測量，原有紀錄保留。`);
   }else if(parsed.kind==='parser-batch')showParserBatchPicker(parsed.documents,{token,guard});
-  else reviewJsonResult(parsed);
-}
-function reviewJsonResult(parsed){
-  const parserDocument=parsed.source==='biometry-parser';
-  reviewCandidates(parsed.data,parserDocument?'匯入 biometry-parser':'JSON 測量匯入','',parsed.warnings,{
-    parserDocument,unverifiedFields:parsed.unverifiedFields,measurementDate:parsed.measurementDate,
-  });
+  else{
+    const document=isVghksParserBatch(value)?value.documents[0]:null;
+    await stageMeasurements([jsonMeasurement(parsed,document)],{token,guard},parsed.warnings);
+  }
 }
 function showParserBatchPicker(documents,{token,guard}){
   const available=documents.filter(item=>item.parsed);
@@ -525,28 +901,28 @@ function showParserBatchPicker(documents,{token,guard}){
     newPatientFields.hidden=!creating;
     identityNote.hidden=!ids.includes('');
     newId.placeholder=suggestedId;
-    review.disabled=saving||records.length!==1;
+    review.disabled=saving||!records.length;
     save.disabled=saving||!records.length||!target.value||(creating&&!newId.value.trim()&&!newName.value.trim()&&!suggestedId);
     for(const control of controls)control.disabled=saving;
   }
   for(const checkbox of checkboxes)checkbox.onchange=updateActions;
   target.onchange=updateActions;
   newId.oninput=newName.oninput=updateActions;
-  review.onclick=()=>{
+  review.onclick=async()=>{
+    if(saving||review.disabled)return;
     if(token!==editor.token||guard!==editor.guard)return toast('個案已變更，已取消這次匯入。',true);
     const {records}=selection();
-    if(records.length===1)reviewJsonResult(records[0].parsed);
+    saving=true;updateActions();
+    try{
+      await stageMeasurements(records.map(item=>jsonMeasurement(item.parsed,item)),{token,guard},records.flatMap(item=>item.parsed.warnings||[]));
+    }catch(error){toast(error.message,true);}
+    finally{saving=false;updateActions();}
   };
   save.onclick=async()=>{
     if(saving||save.disabled)return;
     if(token!==editor.token||guard!==editor.guard)return toast('個案已變更，已取消這次匯入。',true);
     const {records,suggestedId}=selection();
-    const measurements=records.map(({label,pages,parsed})=>({
-      label:label||'VGHKS-bot PDF',
-      measuredAt:parsed.measurementDate?`${parsed.measurementDate}T00:00:00.000Z`:'',
-      source:pages.length?`VGHKS-bot · p.${[...new Set(pages)].sort((a,b)=>a-b).join(',')}`:'VGHKS-bot',
-      data:parsed.data,
-    }));
+    const measurements=records.map(item=>jsonMeasurement(item.parsed,item));
     const destination=target.value==='new'
       ? {patient:{patientId:newId.value.trim()||suggestedId,name:newName.value.trim()}}
       : {patientId:patients[Number(target.value)].id};
@@ -557,7 +933,7 @@ function showParserBatchPicker(documents,{token,guard}){
       acceptLibrary(result.library);
       if(dialog.open&&dialog.contains(save)&&token===editor.token&&guard===editor.guard){
         closeDialog();
-        navigate('patients',true);
+        resetManagement('saved');navigate('patients',true);
         for(const record of app.querySelectorAll('.patient-record')){
           if(record.querySelector('[data-activate-patient]')?.dataset.activatePatient===result.patientId)record.open=true;
         }
@@ -572,14 +948,33 @@ function showParserBatchPicker(documents,{token,guard}){
   };
   checkboxes[0].focus();
 }
-function showJsonPasteDialog(){
+function showPasteDialog(){
   const token=editor.token,guard=editor.guard;
-  showDialog('貼上 JSON',`<p class="small-note">貼上 biometry-parser 或 Biometry-Clip 匯出的 JSON，再按匯入。文字貼上不會自動讀取或儲存。</p><label class="field json-paste-field"><span>JSON 內容</span><textarea id="json-paste-content" rows="9" autocomplete="off" spellcheck="false" autocapitalize="off" aria-label="JSON 內容"></textarea></label><p class="small-note">JSON 檔案上限為 10 MB。</p><div class="dialog-actions"><button type="button" class="button" data-close>取消</button><button type="button" class="button primary" id="import-pasted-json">${icon('import',14)}匯入 JSON</button></div>`);
-  document.querySelector('#import-pasted-json').onclick=async event=>{
-    const button=event.currentTarget;button.disabled=true;
-    try{await importJsonText(document.querySelector('#json-paste-content').value,{token,guard});}catch(error){button.disabled=false;toast(error.message,true);}
+  showDialog('貼上資料',`<p id="paste-help" class="small-note">截圖會開始辨識，JSON 可修改後再匯入。</p>
+    <textarea id="paste-content" rows="5" aria-label="截圖或 JSON" aria-describedby="paste-help"
+      placeholder="在此按 Ctrl+V" autocomplete="off" spellcheck="false" autocapitalize="off"></textarea>
+    <div class="dialog-actions"><button type="button" class="button" data-close>取消</button>
+      <button type="button" class="button primary" id="import-pasted-data" disabled>${icon('import',14)}匯入</button></div>`);
+  const input=document.querySelector('#paste-content'),button=document.querySelector('#import-pasted-data');
+  input.oninput=()=>{button.disabled=!input.value.trim();};
+  // Ordinary text stays editable. Consume images only inside this paste surface.
+  input.onpaste=event=>{
+    if(event.defaultPrevented||input.readOnly)return;
+    try{
+      const images=imagesFromClipboard(event.clipboardData);
+      if(!images.length)return;
+      event.preventDefault();
+      if(token!==editor.token||guard!==editor.guard)throw new Error('個案已變更，已取消這次匯入。');
+      closeDialog();
+      processFiles(images);
+    }catch(error){toast(error.message,true);}
   };
-  document.querySelector('#json-paste-content').focus();
+  button.onclick=async()=>{
+    button.disabled=true;input.readOnly=true;
+    try{await importJsonText(input.value,{token,guard});}
+    catch(error){button.disabled=false;input.readOnly=false;toast(error.message,true);}
+  };
+  input.focus();
 }
 function showDialog(title,body){
   releaseReview();releaseReview=()=>{};
@@ -601,10 +996,13 @@ async function applyImportedCase(candidate,source){
   editor.edit(reconcileLensPatch(editor.data,patch));await editor.flush();draftSource=source;navigate('data');toast(`已複製 ${rows.length} 項，可直接切到另一網站貼上。`);return rows.length;
 }
 async function readSite(){
-  if(busy)return;await editor.flush();await refreshTabs();
-  if(!targetId)throw new Error('請先開啟或選擇計算網站分頁。');
-  const token=editor.token,guard=editor.guard,tabId=targetId;busy=true;render();
+  if(busy)return;
+  const token=editor.token,guard=editor.guard,tabId=targetId;
+  if(!tabId)throw new Error('請先開啟或選擇計算網站分頁。');
+  busy=true;render();
   try{
+    await editor.flush();await refreshTabs();
+    if(guard!==editor.guard||tabId!==targetId)throw new Error('工作副本或目標已變更，請重新複製。');
     const detected=await platform.inspectTab(tabId,editor.data,{eye:editor.eye},'inspect');
     if(token!==editor.token||guard!==editor.guard)throw new Error('工作副本已變更，請重新複製。');
     inventory=detected;syncTransferScope();
@@ -613,6 +1011,8 @@ async function readSite(){
     if(token!==editor.token||guard!==editor.guard||tabId!==targetId)throw new Error('工作副本或目標已變更，請重新複製。');
     lensInventory=result.lensInventory||null;lensInventoryTab=lensInventory?tabId:'';
     const candidate=caseFromReadRows(result.rows,scope,{profile:result.profile});
+    if(editor.data.patient.patientId.trim()&&candidate.patient.patientId.trim()&&candidate.patient.patientId.trim()!==editor.data.patient.patientId.trim())
+      throw new Error('網站與工作副本的病人 ID 不一致，請先切換或建立空白個案。');
     for(const eye of scope==='OU'?['OD','OS']:[scope]){
       const sources=(lensInventory?.snapshots||[]).filter(item=>item.role==='primary'&&item.selected&&(!item.eye||item.eye===eye));
       if(sources.length===1)try{Object.assign(candidate.eyes[eye],lensPatchFromSource(sources[0],eye,lensCatalog).eyes[eye]);}catch{/* Leave uncertain lens identities for the explicit source picker. */}
@@ -626,47 +1026,53 @@ async function readSite(){
 }
 function reviewCandidates(candidate,source,text='',warnings=[],context={}){
   const clean=cleanCase({patient:candidate.patient||{},eyes:candidate.eyes||{OD:{},OS:{}},...(candidate.report?{report:candidate.report}:{})});
-  const current=editor.data,rows=[],token=editor.token,guard=editor.guard;
-  for(const key of PATIENT_FIELDS)if(clean.patient[key]!=='')rows.push({eye:'patient',key,value:clean.patient[key],old:current.patient[key]});
-  for(const eye of ['OD','OS'])for(const key of EYE_FIELDS)if(clean.eyes[eye][key]!=null&&clean.eyes[eye][key]!=='')rows.push({eye,key,value:clean.eyes[eye][key],old:current.eyes[eye][key]});
+  const rows=[],token=editor.token,guard=editor.guard;
+  for(const key of PATIENT_FIELDS)if(clean.patient[key]!=='')rows.push({eye:'patient',key,value:clean.patient[key]});
+  for(const eye of ['OD','OS'])for(const key of EYE_FIELDS)if(clean.eyes[eye][key]!=null&&clean.eyes[eye][key]!=='')rows.push({eye,key,value:clean.eyes[eye][key]});
   const sources=reviewSources(context.files,context.selection);
   for(const [index,row]of rows.entries()){
     row.index=index;row.confidence=candidate.fieldConfidence?.[`${row.eye}.${row.key}`];
-    row.unverified=context.unverifiedFields?.has(`${row.eye}.${row.key}`)===true;
     const evidence=(candidate.evidence||[]).filter(item=>item.eye===row.eye&&item.key===row.key&&item.fileIndex!=null);
     const chosen=evidence.find(item=>item.confidence===row.confidence)||evidence[0];
     if(chosen)row.source={fileIndex:chosen.fileIndex,pageNumber:chosen.pageNumber};
   }
   const messages=[...new Set([...warnings,...(candidate.warnings||[])])];
-  showDialog('核對並儲存',reviewMarkup({rows,messages,source,text,sources,report:clean.report,allowUnverifiedSelection:context.parserDocument===true,measurementDate:context.measurementDate,measurementDateUnverified:context.unverifiedFields?.has('measurementDate')===true,sourceExpanded:!window.matchMedia?.('(max-width:650px)')?.matches}));
+  showDialog('核對並儲存',reviewMarkup({rows,messages,source,text,sources,report:clean.report,sourceExpanded:!window.matchMedia?.('(max-width:650px)')?.matches}));
   const dialog=document.querySelector('#review-dialog');dialog.classList.add('import-review-dialog');
   const duration=dialog.querySelector('#review-duration');if(duration&&Number.isFinite(context.elapsedMs))duration.textContent=`耗時 ${formatElapsed(context.elapsedMs)}`;
   releaseReview=bindReviewPreview(dialog,{sources,rows,loadSource:(item,{signal})=>loadReviewSource(item,{inspectPdf:context.inspectPdf,signal})});
   localize(dialog);
-  dialog.querySelector('#select-new-candidates')?.addEventListener('click',()=>{
-    for(const row of rows)if(row.old===undefined||row.old===null||row.old==='')dialog.querySelector(`[data-candidate="${row.index}"]`).checked=true;
-  });
   document.querySelector('#reparse-ocr')?.addEventListener('click',async()=>{const {parseBiometry}=await import('./ocr/index.js');const value=document.querySelector('#review-raw-text').value;reviewCandidates(parseBiometry(value),'原文重新解析',value,[],context);});
   document.querySelector('#apply-candidates').onclick=async event=>{
     if(token!==editor.token || guard!==editor.guard)return toast('共用資料已變更，請關閉後重新核對。',true);
     const selections=[...document.querySelectorAll('[data-candidate]:checked')].map(el=>rows[Number(el.dataset.candidate)]);
     rows.forEach((r,i)=>{const value=document.querySelector(`[data-candidate-value="${i}"]`).value;if(r.eye==='patient')clean.patient[r.key]=value;else clean.eyes[r.eye][r.key]=['toric','keratoconus'].includes(r.key)?value==='true':value;});
-    const next=mergeCandidates(editor.data,clean,selections),errors=validateCase(next);
+    const next=mergeCandidates(emptyCase(),clean,selections),errors=validateCase(next);
     if(errors.length)return toast(errors[0],true);
-    const sourcePatient=clean.report?.patient_id,sourceId=sourcePatient?.status==='verified'?sourcePatient.value:sourcePatient?.candidate_value;
-    if(selections.length&&clean.report&&next.patient.patientId.trim()&&typeof sourceId==='string'&&sourceId.trim()&&next.patient.patientId.trim()!==sourceId.trim())return toast('來源報告病人 ID 與工作副本不一致，請核對病人 ID 或清空工作副本後再匯入。',true);
-    const patch={};for(const r of selections){if(r.eye==='patient')(patch.patient||={})[r.key]=next.patient[r.key];else((patch.eyes||={})[r.eye]||={})[r.key]=next.eyes[r.eye][r.key];}
-    if(selections.length&&clean.report)patch.report=clean.report;
-    event.currentTarget.disabled=true;
-    try{editor.edit(reconcileLensPatch(editor.data,patch));await editor.flush();draftSource=source;closeDialog();navigate('data');toast(`已帶入 ${selections.length} 項工作副本，可到另一分頁貼上或保存為測量。`);}catch(error){toast(error.message,true);event.target.disabled=false;}
+    if(clean.report)next.report=clean.report;
+    const button=event.currentTarget;button.disabled=true;
+    try{
+      await stageMeasurements([{label:translate(source),source:'PDF / OCR',measuredAt:'',data:next}],{token,guard});
+    }catch(error){toast(error.message,true);button.disabled=false;}
   };
 }
 async function previewFill(){
-  if(busy)return;await editor.flush();await refreshTabs();syncTransferScope();
-  const errors=validateCase(editor.data);if(errors.length)throw new Error(errors[0]);
-  if(!targetId)throw new Error('請先開啟或選擇計算網站分頁。');
-  const token=editor.token,guard=editor.guard,tabId=targetId,data=editor.data,opts={...readOptions(),caseToken:editor.token,revision:editor.revision};busy=true;render();
+  if(busy)return;
+  // Capture what the user saw before any asynchronous storage or tab lookup.
+  const token=editor.token,guard=editor.guard,tabId=targetId,data=editor.data,options=readOptions(),watchOnPaste=autoCapture;
+  if(!tabId)throw new Error('請先開啟或選擇計算網站分頁。');
+  const errors=validateCase(data);if(errors.length)throw new Error(errors[0]);
+  const source=data.report?.patient_id,reportedId=source?.value??source?.candidate_value;
+  if(typeof reportedId==='string'&&reportedId.trim()&&data.patient.patientId.trim()&&reportedId.trim()!==data.patient.patientId.trim())
+    throw new Error('所選病人與報告的病人 ID 不一致。');
+  const eyes=options.eye==='OU'?['OD','OS']:[options.eye];
+  if(!eyes.some(eye=>measureCount(eye)))throw new Error('所選眼別沒有測量值，請核對病人與眼別。');
+  busy=true;render();
   try{
+    await editor.flush();await refreshTabs();syncTransferScope();
+    if(token!==editor.token||guard!==editor.guard||tabId!==targetId||options.eye!==transferScope)
+      throw new Error('資料或目標已變更，請重新貼上。');
+    const opts={...options,caseToken:token,revision:editor.revision,autoCapture:watchOnPaste};
     let result;
     if(platform.quickFillTab)result=await platform.quickFillTab(tabId,data,opts);
     else{
@@ -686,7 +1092,9 @@ async function previewFill(){
     const lensNote=result.lensPreparation?.status==='applied'?` 已套用 ${(result.lensPreparation.controls||[]).filter(item=>['applied','already-selected'].includes(item.status)).length} 個晶體控制。`:'';
     const preference=result.displayPreference,displayNote=preference?.status==='manual'?' 柱鏡顯示尚未套用，請在原站確認。':['applied','already-selected'].includes(preference?.status)?` 柱鏡顯示 ${preference.value==='minus'?'−ve':'+ve'}。`:'';
     const notices=[...new Set((result.warnings||[]).filter(value=>typeof value==='string'&&value&&value!==preference?.reason))];
-    toast(`已貼上 ${count} 項${skipped?`，${skipped} 項未對應。`:'。'}${displayNote}${lensNote}${notices.slice(0,2).join(' ')}`);
+    const feedback=`已貼上 ${count} 項${skipped?`，${skipped} 項未對應。`:'。'}${displayNote}${lensNote}${notices.slice(0,2).join(' ')}`;
+    const capture=result.captureStarted===true?'已啟用結果擷取。':result.captureStarted===false?'未能啟動擷取，請至結果頁手動擷取。':'';
+    toast([feedback,capture].filter(Boolean).map(s=>translate(s)).join(' '),result.captureStarted===false);
   }finally{busy=false;render();}
 }
 async function cloudConsent(){
@@ -702,7 +1110,9 @@ async function cloudConsent(){
 async function processFiles(files){
   if(busy||!files.length)return;
   const token=editor.token;let result;const reviewContext={files:Array.from(files)};
+  toastUntil=0;
   ocrAbort=new AbortController();const controller=ocrAbort;busy=true;progress='正在讀取報告…';importProgress.start(progress);render();
+  app.querySelector('.panel-scroll').scrollTop=0;
   const reportProgress=message=>importProgress.update(message);
   try{
     if(files.some(file=>file.size>20*1024*1024))throw new Error('單檔上限為 20 MB。');
@@ -717,34 +1127,48 @@ async function processFiles(files){
   finally{importProgress.finish();reviewContext.elapsedMs=importProgress.state.elapsedMs;busy=false;progress='';if(ocrAbort===controller)ocrAbort=null;render();}
   if(result&&token===editor.token&&!controller.signal.aborted)reviewCandidates(result.candidates,'辨識結果',result.text,result.warnings,reviewContext);
 }
-async function previewScreenshot(){
-  await editor.flush();const token=editor.token,image=await platform.captureTab(targetId?Number(targetId):undefined);
-  if(token!==editor.token)throw new Error('個案已變更，已取消這次擷取。');
-  showDialog('核對擷取畫面',`<p>確認目前可見的網頁畫面後開始辨識。</p><img class="capture-preview" src="${image}" alt="目前網頁擷取畫面"/><div class="dialog-actions"><button class="button" data-close>取消</button><button class="button primary" id="recognize-capture">辨識這張畫面</button></div>`);
-  document.querySelector('#recognize-capture').onclick=async()=>{
-    closeDialog();
-    try{
-      const ocr=await import('./ocr/index.js');
-      if(token!==editor.token)return;
-      const blob=ocr.decodeImageDataUrl(image);
-      await processFiles([new File([blob],'capture.png',{type:blob.type})]);
-    }catch(error){if(token===editor.token)toast(error.message||'無法讀取擷取畫面，請重新擷取。',true);}
-  };
-}
 async function init(){
   try{
     applyLanguage(await Promise.resolve(platform.loadLanguage?.()).catch(()=> 'en') ?? 'en');stopLocalization=observeLocalization(app);unsubscribeLanguage=platform.subscribeLanguage?.(applyLanguage)||(()=>{});draftSource=translate(draftSource);const loaded=await editor.init();settings={...platform.defaultSettings,...loaded.settings,...transferSettings(loaded.settings)};
-    platform.subscribeLibrary(next=>{acceptLibrary(next);const focused=document.activeElement?.matches('input,textarea,select');if(initialized&&!focused&&!document.querySelector('#review-dialog')?.open)render();});
-    acceptLibrary(await platform.loadLibrary());transferScope=editor.eye;if(platform.loadLensCatalog)lensCatalog=await platform.loadLensCatalog();
+    platform.subscribeLibrary(next=>{
+      acceptLibrary(next);
+      if(!initialized||document.querySelector('#review-dialog')?.open)return;
+      if(route==='results'&&resultHistory.isHistory()){
+        resultHistory.scheduleRefresh();
+        refreshActivePatient();
+        refreshRecordPicker();
+        return;
+      }
+      if(app.querySelector('#record-search'))refreshRecordPicker();
+      else if(!document.activeElement?.matches('input,textarea,select'))render();
+    });
+    const initialImports=imports;
+    syncCapture(await platform.captureEnabled?.());
+    unsubscribeCapture=platform.subscribeCapture?.(syncCapture)||(()=>{});
+    if(floating)unsubscribeSettings=platform.subscribePanelSettings?.(hostTabId,query.get('panelToken'),()=>{
+      if(initialized&&!busy&&!document.querySelector('#review-dialog')?.open)navigate(route==='settings'?'data':'settings');
+    })||(()=>{});
+    unsubscribeImports=platform.subscribeImports?.(acceptImports)||(()=>{});
+    const [existing,staged]=await Promise.all([platform.loadLibrary(),platform.loadImports?.()]);
+    acceptLibrary(existing);
+    if(staged&&imports===initialImports)acceptImports(staged);
+    draftSource=currentImport()?.source||selectedRecord(library,editor.selection).measurement?.source||draftSource;
+    transferScope=editor.eye;if(platform.loadLensCatalog)lensCatalog=await platform.loadLensCatalog();
     await refreshTabs();if(hostTabId!=null&&!currentTab())route='results';initialized=true;render();if(route==='results')resultHistory.refresh();window.dispatchEvent(new Event('biometry:panel-ready'));platform.reportPanelStatus?.('ready')?.catch(()=>{});await refreshInventory(true);
     platform.subscribeTabs(()=>{clearTimeout(refreshTimer);refreshTimer=setTimeout(async()=>{try{await refreshTabs();if(route==='results'){resultHistory.scheduleRefresh();return;}await refreshInventory();const hasFocus=app.contains(document.activeElement)&&document.activeElement.matches('input,textarea,select');if(!hasFocus&&!document.querySelector('#review-dialog')?.open)render();}catch(error){toast(error.message,true);}},150);});
     setInterval(()=>{if(!document.hidden&&!document.querySelector('#review-dialog')?.open)refreshInventory().catch(()=>{});},1800);
   }
   catch(error){app.innerHTML=`<div class="startup-error"><h1>無法開啟共用資料</h1><p>${esc(error.message)}</p><button class="button" id="retry">重新載入</button></div>`;localize(app);document.querySelector('#retry').onclick=()=>location.reload();window.dispatchEvent(new Event('biometry:panel-failed'));platform.reportPanelStatus?.('error')?.catch(()=>{});}
 }
-const unbindImagePaste=bindImagePaste(document,{isEnabled:()=>initialized&&route==='import'&&!busy&&!document.querySelector('#review-dialog')?.open,onImages:files=>processFiles(files),onError:error=>toast(error.message||'無法貼上圖片，請改用上傳。',true)});
+const unbindImagePaste=bindImagePaste(document,{
+  isEnabled:()=>initialized&&route==='data'&&!busy&&(!floating||window.innerHeight>90),
+  onImages:files=>processFiles(files),
+  onJson:text=>importJsonText(text,{kind:'measurement'}),
+  onError:error=>toast(error.message||'無法貼上圖片，請改用上傳。',true),
+});
 app.addEventListener('click',event=>{resultHistory.handleClick(event);});
 app.addEventListener('change',event=>resultHistory.handleChange(event));
-window.addEventListener('pagehide',()=>{resultHistory.dispose();releaseReview();importProgress.finish();stopLocalization();unsubscribeLanguage();unbindImagePaste();ocrAbort?.abort();editor.flushOnExit().catch(()=>{});});
+window.addEventListener('pagehide',()=>{resultHistory.dispose();releaseReview();importProgress.finish();stopLocalization();unsubscribeLanguage();unsubscribeCapture();unsubscribeSettings();unsubscribeImports();unbindImagePaste();ocrAbort?.abort();editor.flushOnExit().catch(()=>{});});
+window.addEventListener('blur',()=>{if(initialized)editor.flush().catch(()=>{});});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)editor.flush().catch(()=>{});else if(initialized)refreshTabs().then(()=>refreshInventory()).catch(()=>{});});
 init();

@@ -1,4 +1,4 @@
-import {matchesResultRun, RESULT_PAGE_SIZE} from './result-model.js';
+import {matchesResultRun, remapResultImport, RESULT_PAGE_SIZE} from './result-model.js';
 
 const databaseName = 'biometry-clip-calculations';
 const storeName = 'runs';
@@ -86,7 +86,24 @@ export function createResultStore(indexedDB = globalThis.indexedDB, keyRange = g
       tx.objectStore(storeName).delete(id);
       await done;
     },
-    async list({cursor, pageSize, filter} = {}) {
+    // Update only the links in one IDB transaction. Choices and captured
+    // values remain intact, including runs outside the visible history page.
+    async remapImports(links) {
+      const database = await open();
+      const tx = database.transaction(storeName, 'readwrite');
+      const done = transactionDone(tx);
+      const request = tx.objectStore(storeName).openCursor();
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) return;
+        const existing = cursor.value;
+        const next = remapResultImport(existing, links);
+        if (next !== existing) cursor.update(next);
+        cursor.continue();
+      };
+      await done;
+    },
+    async list({cursor, pageSize, filter, project = run => run} = {}) {
       const database = await open();
       const limit = limitOf(pageSize);
       const index = database.transaction(storeName).objectStore(storeName).index(sortIndex);
@@ -97,7 +114,8 @@ export function createResultStore(indexedDB = globalThis.indexedDB, keyRange = g
         request.onsuccess = () => {
           const position = request.result;
           if (!position) return resolve(packPage(items, limit));
-          if (matchesResultRun(position.value, filter)) items.push(position.value);
+          const run = project(position.value);
+          if (matchesResultRun(run, filter)) items.push(run);
           if (items.length > limit) return resolve(packPage(items, limit));
           position.continue();
         };
@@ -123,8 +141,11 @@ export function createMemoryResultStore() {
       return structuredClone(run);
     },
     async remove(id) { records.delete(id); },
-    async list({cursor, pageSize, filter} = {}) {
-      const runs = [...records.values()].filter(run => {
+    async remapImports(links) {
+      for (const [id, run] of records) records.set(id, remapResultImport(run, links));
+    },
+    async list({cursor, pageSize, filter, project = run => run} = {}) {
+      const runs = [...records.values()].map(project).filter(run => {
         if (cursor && (run.capturedAt > cursor[0] || run.capturedAt === cursor[0] && run.id >= cursor[1])) return false;
         return matchesResultRun(run, filter);
       }).sort((a,b) => b.capturedAt.localeCompare(a.capturedAt) || b.id.localeCompare(a.id));

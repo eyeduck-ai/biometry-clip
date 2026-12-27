@@ -89,9 +89,51 @@ function safePageUrl(value) {
 }
 
 export function resultAssociation(selection, status = 'pending') {
+  const importId = string(selection?.importId, 100);
+  if (importId) return {status, patientId: '', measurementId: '', importId};
   const patientId = string(selection?.patientId, 100);
   const measurementId = patientId ? string(selection?.measurementId, 100) : '';
   return {status: patientId ? status : 'unlinked', patientId, measurementId};
+}
+
+/** Derive evidence only from fields the bridge successfully applied. */
+export function pastedResultInputs(rows, eye) {
+  const form = {OD: {}, OS: {}};
+  for (const row of rows || []) {
+    if (row?.status !== 'filled' || !numericInputs.has(row.key)) continue;
+    const value = number(row.value);
+    if (value === undefined) continue;
+    const targets = row.eye === 'shared' ? row.sourceEyes || [] : [row.eye];
+    for (const side of targets) {
+      if (eyes.has(side) && (eye === 'OU' || side === eye)) form[side][row.key] = value;
+    }
+  }
+  return form;
+}
+
+/** Visible form values can disprove a link but never establish one. */
+export function assessPastedResult(run, {eye, pastedForm}) {
+  const conflicts = (source, other) => Object.keys(source).some(key =>
+    other?.[key] !== undefined && Number(source[key]) !== Number(other[key]));
+  let complete = run.trigger === 'automatic' && Boolean(run.association.measurementId || run.association.importId);
+  for (const group of run.groups) {
+    if (!group.eye) { complete = false; continue; }
+    const source = pastedForm[group.eye];
+    if ((eye !== 'OU' && group.eye !== eye) || !Object.keys(source).length ||
+        conflicts(source, {target: group.targetRefraction}) ||
+        [group.inputEcho, run.preCalculationForm?.[group.eye], run.observedForm[group.eye], run.watchStartForm?.[group.eye]]
+          .some(other => conflicts(source, other))) return resultAssociation(null);
+    if (!['al','k1','k2'].every(key => source[key] !== undefined && group.inputEcho[key] !== undefined)) complete = false;
+  }
+  return complete ? {...run.association, status: 'confirmed', automatic: true} : run.association;
+}
+
+export function remapResultImport(run, links) {
+  const id = run.association?.importId;
+  if (!id || !links.has(id)) return run;
+  const association = resultAssociation(links.get(id), run.association.status);
+  if (association.status === 'confirmed' && run.association.automatic) association.automatic = true;
+  return {...run, association};
 }
 
 /** Store what the page showed. A form visible beside a result is not proof of its inputs. */
@@ -121,9 +163,12 @@ export function encodeResultChoices(run, choices) {
   return accepted;
 }
 
-export function matchesResultRun(run, {siteId, patientId, eye} = {}) {
+export function matchesResultRun(run, {siteId, patientId, measurementId, importId, status, eye} = {}) {
   return (!siteId || run.siteId === siteId) &&
     (!patientId || run.association.patientId === patientId) &&
+    (!measurementId || run.association.measurementId === measurementId) &&
+    (!importId || run.association.importId === importId) &&
+    (!status || run.association.status === status) &&
     (!eye || run.groups.some(group => group.eye === eye));
 }
 
@@ -139,6 +184,7 @@ const csvColumns = [
   'residual_axis_deg', 'refraction_sphere_D', 'refraction_cylinder_D', 'refraction_axis_deg',
   'cylinder_notation', 'cylinder_plane', 'site_highlighted', 'site_selected', 'user_choice',
   'result_input_echo_json', 'observed_form_json', 'pre_calculation_form_json', 'watch_start_form_json', 'constants_json',
+  'import_ref', 'pasted_form_json', 'automatic_association',
 ];
 
 function escapeCsv(value) {
@@ -161,5 +207,7 @@ export function resultCsvRows(run) {
     JSON.stringify(group.eye ? run.preCalculationForm?.[group.eye] || {} : {}),
     JSON.stringify(group.eye ? run.watchStartForm?.[group.eye] || {} : {}),
     JSON.stringify(group.constants || []),
+    run.association.importId, JSON.stringify(group.eye ? run.pastedForm?.[group.eye] || {} : {}),
+    run.association.automatic === true,
   ].map(escapeCsv).join(',') + '\r\n'));
 }

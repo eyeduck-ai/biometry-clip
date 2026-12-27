@@ -3,6 +3,7 @@ import test from 'node:test';
 import { JSDOM } from 'jsdom';
 import { siteBridge } from '../src/bridge.js';
 import { emptyCase } from '../src/model.js';
+import { parseInterchange } from '../src/interchange.js';
 import { APACRS_SITES } from '../src/adapters/apacrs.js';
 import { OTHER_SITES } from '../src/adapters/other-sites.js';
 
@@ -356,6 +357,50 @@ test('patient identifiers require opt-in for both reading and writing', t => {
   const withIdentifiers = previewAndApply(p, data, { includeIdentifiers: true });
   assert.equal(withIdentifiers.applied.rows.find(row => row.key === 'patient.patientId').status, 'filled');
   assert.equal(document.querySelector('#patient').value, 'LOCAL-CASE');
+});
+
+test('VGHKS-bot patient ID fills both optional EVO fields without changing the imported case', t => {
+  const p = OTHER_SITES.find(site => site.id === 'evo');
+  fixture(t, '<input id="TextBoxID"><input id="TextBoxName"><input id="TextBoxSurgeon"><input id="txtAL">', p.url);
+  const verified = (value, unit = null) => ({
+    value, candidate_value: value, unit, status: 'verified', data_status: 'present', verification_status: 'cross_checked',
+  });
+  const {data} = parseInterchange({
+    schema_version: 1, source: 'orders', documents: [{data: {
+      schema_version: '1.2', source_sha256: '', workflow: 'synthetic', verification_state: 'verified',
+      patient_id: verified('0000182765'), eyes: {OD: {al: verified(23.45, 'mm')}, OS: {}},
+    }}],
+  });
+  const before = structuredClone(data);
+  const {applied} = previewAndApply(p, data, {eye: 'OD', eyeConfirmed: true, includeIdentifiers: true});
+  assert.deepEqual(applied.rows.filter(row => row.status === 'filled').map(row => row.key), ['patient.name', 'patient.patientId', 'al']);
+  assert.equal(document.querySelector('#TextBoxID').value, '0000182765');
+  assert.equal(document.querySelector('#TextBoxName').value, '0000182765');
+  assert.equal(document.querySelector('#TextBoxSurgeon').value, '');
+  assert.deepEqual(data, before);
+});
+
+test('each identity field keeps its own value, with optional ID fallback and explicit privacy controls', t => {
+  const keys = ['patientId', 'name', 'initials', 'surgeonName', 'surgeonId'];
+  fixture(t, keys.map(key => `<input id="${key}">`).join(''));
+  const p = profile(keys.map(key => f('patient.' + key, '#' + key)), {requiredIdentity:['patient.name', 'patient.surgeonName']});
+  const data = emptyCase(), options = {includeIdentifiers: true};
+  data.patient = {...data.patient, patientId: '001A', name: '   ', surgeonId: 'S-1'};
+  const values = () => keys.map(key => document.getElementById(key).value);
+  previewAndApply(p, data, options);
+  assert.deepEqual(values(), ['001A', '001A', '001A', 'S-1', 'S-1']);
+  Object.assign(data.patient, {name: 'Manual name', initials: 'MN', surgeonName: 'Doctor'});
+  previewAndApply(p, data, options);
+  assert.deepEqual(values(), ['001A', 'Manual name', 'MN', 'Doctor', 'S-1']);
+  Object.assign(data.patient, {patientId: '002B', name: '', initials: ''});
+  previewAndApply(p, data, {...options, identityFallbacks: false});
+  assert.deepEqual(values(), ['002B', 'Manual name', 'MN', 'Doctor', 'S-1']);
+  const privateOptions = {includeIdentifiers: false, identityFallbacks: true};
+  const {preview, applied} = previewAndApply(p, data, privateOptions);
+  assert.deepEqual(preview.rows, []);
+  assert.deepEqual(applied.rows, []);
+  assert.deepEqual(siteBridge('read', p, data, privateOptions).rows, []);
+  assert.deepEqual(values(), ['002B', 'Manual name', 'MN', 'Doctor', 'S-1']);
 });
 
 test('a stale profile on the same host but another calculator is rejected', t => {

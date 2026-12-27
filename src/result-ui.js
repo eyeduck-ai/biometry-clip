@@ -1,5 +1,7 @@
 import {icon, escapeHtml as esc} from './ui.js';
 import {fieldLabel} from './model.js';
+import {measurementReference} from './library-ui.js';
+import {examDate} from './imports-ui.js';
 
 const present = value => value !== undefined && value !== null && value !== '';
 const source = (value, tag = 'span', className = '') => `<${tag} data-i18n-skip${className ? ` class="${className}"` : ''}>${esc(value)}</${tag}>`;
@@ -15,27 +17,159 @@ function dateMarkup(value) {
   const text = formatter.format(date);
   return `<time data-i18n-skip datetime="${esc(value)}" title="${esc(formatter.resolvedOptions().timeZone)}">${esc(text)}</time>`;
 }
-function associationMarkup(run, patients) {
-  const association = run.association || {};
-  const patient = patients.find(item => item.id === association.patientId);
-  const label = patientName(patient);
-  const state = !association.patientId ? '未關聯' : association.status === 'confirmed' ? '已確認關聯' : '待核對關聯';
-  return `<span class="result-association ${association.patientId ? 'has-association' : ''}"><span>${state}</span>${label ? source(label) : ''}</span>`;
+export function examFilter(selection) {
+  if (selection?.importId) return {importId: selection.importId};
+  if (selection?.patientId && selection.measurementId) {
+    return {patientId: selection.patientId, measurementId: selection.measurementId};
+  }
+  return null;
 }
-function runSummary(run, patients) {
+
+export function matchesExam(run, selection) {
+  const association = run.association;
+  if (!association || !['confirmed', 'pending'].includes(association.status)) return false;
+  const filter = examFilter(selection);
+  if (!filter) return false;
+  if (filter.importId) return filter.importId === association.importId && !association.patientId && !association.measurementId;
+  return !association.importId && filter.patientId === association.patientId && filter.measurementId === association.measurementId;
+}
+
+function recordLabel(patient, record, id) {
+  return [patientName(patient), record && examDate(record.data || record, record), record?.label,
+    id && measurementReference(id)].filter(Boolean).join(' · ');
+}
+export function associationLabel(association, patients, imports) {
+  if (!association) return '';
+  const temporary = association.importId && imports.find(item => item.id === association.importId);
+  const patient = temporary?.data || patients.find(item => item.id === association.patientId);
+  const record = temporary || patient?.measurements?.find(item => item.id === association.measurementId);
+  return recordLabel(patient, record, association.importId || association.measurementId);
+}
+
+function linkState(association) {
+  if (!association?.patientId && !association?.importId) return '未關聯';
+  if (association.status !== 'confirmed') return '待核對關聯';
+  return association.automatic ? '已自動關聯' : '已確認關聯';
+}
+
+function associationMarkup(run, {patients, imports, current}) {
+  const association = run.association || {};
+  const label = current ? '' : associationLabel(association, patients, imports);
+  return `<span class="result-association" data-link-state="${esc(association.status)}">
+    <span>${linkState(association)}</span>
+    ${!current && association.importId ? '<span>暫存資料</span>' : ''}
+    ${label ? source(label) : ''}
+  </span>`;
+}
+
+function runSummary(run, context) {
   const groups = run.groups || [];
   const formulas = unique(groups.map(group => group.formula));
   const eyeLabels = unique(groups.map(group => group.eye));
   const lenses = unique(groups.flatMap(group => [group.lensModel, ...(group.rows || []).map(row => row.lensModel)]));
-  return `<li class="result-history-item"><button type="button" class="result-record" data-result-action="open" data-result-id="${esc(run.id)}"><span class="result-record-top">${source(run.siteName || run.siteId || '', 'strong')}${dateMarkup(run.capturedAt)}</span><span class="result-record-formulas">${formulas.length ? source(formulas.slice(0, 3).join(' · ')) : '<span>公式未標示</span>'}${formulas.length > 3 ? `<small>+${formulas.length - 3}</small>` : ''}</span><span class="result-record-context"><span class="result-eye">${eyeLabels.length ? source(eyeLabels.join(' / ')) : '<span>眼別未標示</span>'}</span>${lenses.length ? source(lenses.slice(0, 2).join(' · '), 'span', 'result-record-lens') : '<span>晶體未標示</span>'}</span><span class="result-record-bottom">${associationMarkup(run, patients)}<span class="result-record-count"><span>候選項目</span> ${groups.reduce((count, group) => count + (group.rows?.length || 0), 0)}${run.choices?.length ? ` · <span>我的標註</span> ${run.choices.length}` : ''}${icon('chevron', 12)}</span></span></button></li>`;
+  return `<li class="result-history-item"><button type="button" class="result-record" data-result-action="open" data-result-id="${esc(run.id)}"><span class="result-record-top">${source(run.siteName || run.siteId || '', 'strong')}${dateMarkup(run.capturedAt)}</span><span class="result-record-formulas">${formulas.length ? source(formulas.slice(0, 3).join(' · ')) : '<span>公式未標示</span>'}${formulas.length > 3 ? `<small>+${formulas.length - 3}</small>` : ''}</span><span class="result-record-context"><span class="result-eye">${eyeLabels.length ? source(eyeLabels.join(' / ')) : '<span>眼別未標示</span>'}</span>${lenses.length ? source(lenses.slice(0, 2).join(' · '), 'span', 'result-record-lens') : '<span>晶體未標示</span>'}</span><span class="result-record-bottom">${associationMarkup(run, context)}<span class="result-record-count"><span>候選項目</span> ${groups.reduce((count, group) => count + (group.rows?.length || 0), 0)}${run.choices?.length ? ` · <span>我的標註</span> ${run.choices.length}` : ''}${icon('chevron', 12)}</span></span></button></li>`;
 }
 
-/** Summary rows only: detailed numeric tables are rendered when a record opens. */
-export function resultHistoryMarkup({targets = [], targetId = '', watch, runs = [], filter = {}, sites = [], patients = [], cursor, loading = false, isExtension = false} = {}) {
+function captureMarkup({targets, targetId, watch, loading, isExtension, floating}) {
   const watching = watch === true || watch?.watching === true;
-  const targetExists = targets.some(target => String(target.id) === String(targetId));
-  const captureUnavailable = !isExtension || !targetExists || loading;
-  return `<section class="result-history" aria-label="計算結果紀錄"><div class="section-intro"><h1>計算紀錄 <small>${runs.length}</small></h1><p>保留網站輸出，稍後核對與標註。</p></div><section class="result-capture-box" aria-label="結果擷取"><label class="result-control-label" for="result-target">計算網站分頁</label><select id="result-target" data-result-control="target"${disabled(loading)}><option value="">選擇已開啟的計算網站</option>${targets.map(target => `<option data-i18n-skip value="${esc(target.id)}"${selected(target.id, targetId)}>${esc([target.site?.name || target.siteName || target.profile?.name, target.title].filter(Boolean).join(' · ') || target.url || String(target.id))}</option>`).join('')}</select><div class="result-capture-actions"><button type="button" class="button ${watching ? '' : 'primary'}" data-result-action="watch" aria-pressed="${watching}"${disabled(captureUnavailable)}>${icon(watching ? 'close' : 'eye', 14)}<span>${watching ? '停止自動擷取' : '自動擷取此分頁'}</span></button><button type="button" class="button" data-result-action="capture"${disabled(captureUnavailable)}>${icon('scan', 14)}<span>擷取目前結果</span></button></div><p class="result-watch-status" role="status"><span class="result-watch-dot ${watching ? 'watching' : ''}" aria-hidden="true"></span><span>${watching ? '正在監看這個分頁的結果變化' : '自動擷取尚未啟用'}</span>${watch?.lastSavedAt ? dateMarkup(watch.lastSavedAt) : ''}</p>${!isExtension ? '<p class="small-note">結果擷取需在 Chrome 擴充功能中使用。</p>' : ''}<p class="result-capture-note">只讀取網站已顯示的結果，不會執行計算。</p></section><div class="result-list-heading"><h2>已保存的紀錄</h2><button type="button" class="icon-button" data-result-action="refresh" aria-label="重新載入計算紀錄" title="重新載入計算紀錄"${disabled(loading)}>${icon('refresh', 14)}</button></div><div class="result-filters"><label><span>網站</span><select data-result-control="siteId"${disabled(loading)}><option value="">全部網站</option>${sites.map(site => `<option data-i18n-skip value="${esc(site.id)}"${selected(site.id, filter.siteId)}>${esc(site.name)}</option>`).join('')}</select></label><label><span>病人篩選</span><select data-result-control="patientId"${disabled(loading)}><option value="">全部病人</option>${patients.map(patient => `<option${patientName(patient) ? ' data-i18n-skip' : ''} value="${esc(patient.id)}"${selected(patient.id, filter.patientId)}>${esc(patientName(patient) || '未命名病人')}</option>`).join('')}</select></label><label><span>眼別</span><select data-result-control="eye"${disabled(loading)}><option value="">全部眼別</option><option value="OD"${selected('OD', filter.eye)}>OD</option><option value="OS"${selected('OS', filter.eye)}>OS</option></select></label></div><div class="result-list-region" aria-busy="${loading}">${runs.length ? `<ul class="result-history-list" aria-label="計算紀錄列表">${runs.map(run => runSummary(run, patients)).join('')}</ul>` : `<p class="empty-note"${loading ? ' role="status"' : ''}>${loading ? '載入中…' : '尚無符合條件的計算紀錄。'}</p>`}</div>${cursor ? `<button type="button" class="button result-more" data-result-action="more"${disabled(loading)}>載入更多</button>` : ''}<div class="result-export-actions"><span>匯出目前篩選</span><button type="button" class="text-button" data-result-action="export-json"${disabled(loading || !runs.length)}>${icon('json', 13)} JSON</button><button type="button" class="text-button" data-result-action="export-csv"${disabled(loading || !runs.length)}>${icon('export', 13)} CSV</button></div></section>`;
+  const target = targets.find(tab => String(tab.id) === String(targetId));
+  const unavailable = !isExtension || !target || loading;
+  const title = tab => tab.site?.name || tab.siteName || tab.profile?.name;
+  return `<section class="result-capture-box" aria-label="結果擷取">
+    ${floating ? (target ? source(title(target), 'strong', 'result-current-site') : '') :
+      `<select id="result-target" aria-label="計算網站分頁" data-result-control="target"${disabled(loading)}>
+        <option value="">選擇已開啟的計算網站</option>
+        ${targets.map(tab => `<option data-i18n-skip value="${esc(tab.id)}"${selected(tab.id, targetId)}>
+          ${esc([title(tab), tab.title].filter(Boolean).join(' · ') || tab.url || String(tab.id))}</option>`).join('')}
+      </select>`}
+    <div class="result-capture-actions">
+      <button type="button" class="button" data-result-action="watch" aria-pressed="${watching}"${disabled(unavailable)}>
+        <span class="result-watch-dot" aria-hidden="true"></span>${watching ? '停止自動擷取' : '自動擷取此分頁'}
+      </button>
+      <button type="button" class="button" data-result-action="capture"${disabled(unavailable)}>
+        ${icon('scan', 14)} 擷取目前結果
+      </button>
+    </div>
+    ${!isExtension ? '<p class="small-note">結果擷取需在 Chrome 擴充功能中使用。</p>' :
+      floating && !target && !loading ? '<p class="small-note">這個分頁不是支援的計算網站結果頁。</p>' : ''}
+  </section>`;
+}
+
+function filtersMarkup({filter, sites, patients, imports, loading}) {
+  const select = (key, label, options) => `<label><span class="sr-only">${label}</span>
+    <select data-result-control="${key}"${disabled(loading)}>${options}</select></label>`;
+  const option = (value, label, active, data = false) =>
+    `<option${data ? ' data-i18n-skip' : ''} value="${esc(value)}"${selected(value, active)}>${esc(label)}</option>`;
+  return `<div class="result-filters">
+    ${select('status', '關聯狀態', [
+      ['', '全部關聯狀態'], ['unlinked', '未關聯'], ['pending', '待核對關聯'], ['confirmed', '已確認關聯'],
+    ].map(([id, label]) => option(id, label, filter.status)).join(''))}
+    ${select('patientId', '病人篩選', option('', '全部病人', filter.patientId) +
+      (imports.length ? `<optgroup label="暫存資料">${imports.map(item =>
+        option('import:' + item.id, recordLabel(item.data, item, item.id), filter.patientId, true)).join('')}</optgroup>` : '') +
+      (patients.length ? `<optgroup label="已保存的病人">${patients.map(patient =>
+        option(patient.id, patientName(patient) || '未命名病人', filter.patientId, Boolean(patientName(patient)))).join('')}</optgroup>` : ''))}
+    ${select('siteId', '網站', option('', '全部網站', filter.siteId) +
+      sites.map(site => option(site.id, site.name, filter.siteId, true)).join(''))}
+    ${select('eye', '眼別', option('', '全部眼別', filter.eye) + ['OD', 'OS'].map(eye => option(eye, eye, filter.eye)).join(''))}
+  </div>`;
+}
+
+/** The comparison is computed only for the full set of confirmed runs. */
+export function resultHistoryMarkup({
+  targets = [], targetId = '', watch, runs = [], filter = {}, sites = [], patients = [], imports = [],
+  cursor, loading = false, isExtension = false, floating = false, scope = 'current', selection, comparison = '',
+  history = '', historyError = false,
+} = {}) {
+  const current = scope === 'current';
+  const heading = `<div class="result-list-heading">
+    <div role="group" aria-label="紀錄範圍">
+      <button type="button" data-result-action="current" aria-pressed="${current}">目前檢查</button>
+      <button type="button" data-result-action="history" aria-pressed="${scope === 'history'}">歷次比較</button>
+      <button type="button" data-result-action="all" aria-pressed="${scope === 'all'}">全部紀錄</button>
+    </div>
+    <button type="button" class="icon-button" data-result-action="refresh" aria-label="重新載入計算紀錄"
+      title="重新載入計算紀錄"${disabled(loading)}>${icon('refresh', 15)}</button>
+  </div>`;
+  if (scope === 'history') return `<section class="result-history history-view" aria-label="計算結果紀錄">
+    ${heading}
+    <div class="result-list-region" aria-busy="${loading}">
+      ${loading ? '<p class="empty-note" role="status">載入中…</p>' : historyError ?
+        '<p class="empty-note" role="alert">無法載入完整紀錄，請重新載入。</p>' : history}
+    </div>
+  </section>`;
+  const records = current ? runs.filter(run => matchesExam(run, selection)) : runs;
+  const confirmed = records.filter(run => run.association?.status === 'confirmed');
+  const pending = records.filter(run => run.association?.status === 'pending');
+  const list = items => `<ul class="result-history-list" aria-label="計算紀錄列表">
+    ${items.map(run => runSummary(run, {patients, imports, current})).join('')}
+  </ul>`;
+  const noExam = current && !examFilter(selection);
+  const emptyText = noExam ? '請先選擇一筆測量，或查看全部紀錄。' :
+    loading ? '載入中…' : current ? '這筆檢查尚無計算紀錄。' : '尚無符合條件的計算紀錄。';
+  return `<section class="result-history" aria-label="計算結果紀錄">
+    ${heading}
+    ${captureMarkup({targets, targetId, watch, loading, isExtension, floating})}
+    ${current ? '' : filtersMarkup({filter, sites, patients, imports, loading})}
+    <div class="result-list-region" aria-busy="${loading}">
+      ${!records.length ? `<p class="empty-note" role="status">${emptyText}</p>` : !current ? list(records) : `
+        ${cursor ? `<button type="button" class="button result-complete" data-result-action="complete"${disabled(loading)}>
+          載入其餘紀錄以比較</button>` : !loading && confirmed.length && comparison ?
+          `<div class="result-comparison-slot">${comparison}</div>` : ''}
+        ${pending.length ? `<section class="result-pending">
+          <h3>待核對關聯 <small>${pending.length}</small></h3>
+          <p>請開啟紀錄確認關聯，核對前不納入比較。</p>
+          ${list(pending)}
+        </section>` : ''}
+        ${confirmed.length ? `<h3>已確認關聯 <small>${confirmed.length}</small></h3>${list(confirmed)}` : ''}`}
+    </div>
+    ${cursor ? `<button type="button" class="button result-more" data-result-action="more"${disabled(loading)}>載入更多</button>` : ''}
+    <div class="result-export-actions">
+      <span>${current ? '匯出目前檢查' : '匯出目前篩選'}</span>
+      <button type="button" class="text-button" data-result-action="export-json"${disabled(loading || !records.length)}>${icon('json', 13)} JSON</button>
+      <button type="button" class="text-button" data-result-action="export-csv"${disabled(loading || !records.length)}>${icon('export', 13)} CSV</button>
+    </div>
+  </section>`;
 }
 
 const outputColumns = [
@@ -71,5 +205,44 @@ export function resultDetailMarkup(run, {associationLabel = '', currentSelection
   const sourceUrl = safeSourceUrl(run.pageUrl);
   const runId = esc(run.id);
   const association = run.association || {};
-  return `<div class="result-detail"><div class="result-detail-source">${source(run.siteName || run.siteId || '', 'strong')}${dateMarkup(run.capturedAt)}${sourceUrl ? `<a data-i18n-skip href="${esc(sourceUrl)}" target="_blank" rel="noopener noreferrer">${esc(run.pageUrl)}</a>` : run.pageUrl ? source(run.pageUrl) : ''}</div><p class="result-detail-note">這是網站輸出的唯讀快照；我的標註不會更改計算結果。</p><section class="result-link-box" aria-label="紀錄關聯"><p><span>目前關聯</span> ${associationLabel ? source(associationLabel, 'strong') : ''} <span class="result-link-state">${association.patientId ? association.status === 'confirmed' ? '已確認關聯' : '待核對關聯' : '未關聯'}</span></p>${currentSelectionLabel ? `<p><span>目前選取</span> ${source(currentSelectionLabel)}</p>` : ''}<div><button type="button" class="text-button" data-result-action="link" data-result-id="${runId}"${disabled(!canLink)}>關聯至目前選取</button><button type="button" class="text-button" data-result-action="unlink" data-result-id="${runId}"${disabled(!association.patientId)}>取消關聯</button></div>${!canLink ? '<p class="small-note">請先選擇病人。</p>' : ''}</section>${(run.groups || []).map((group, index) => resultGroupMarkup(group, index, choices)).join('')}<div class="result-annotation-note"><span>網站已選與網站醒目只描述原網站狀態。</span><span>勾選我的標註，保存你要比較的候選項目。</span></div><div class="result-observed-forms">${formSnapshotMarkup(run.preCalculationForm, '按下 Calculate 前觀察的表單')}${formSnapshotMarkup(run.watchStartForm, '開始監看時的表單')}${formSnapshotMarkup(run.observedForm, '擷取當時的表單')}</div><div class="result-detail-actions"><button type="button" class="text-button danger-text" data-result-action="delete" data-result-id="${runId}">${icon('trash', 13)} 刪除紀錄</button><span></span><button type="button" class="button" data-close>關閉</button><button type="button" class="button primary" data-result-action="save-choices" data-result-id="${runId}">${icon('save', 13)} 儲存標註</button></div></div>`;
+  return `<div class="result-detail">
+    <div class="result-detail-source">
+      ${source(run.siteName || run.siteId || '', 'strong')}${dateMarkup(run.capturedAt)}
+      ${sourceUrl ? `<a data-i18n-skip href="${esc(sourceUrl)}" target="_blank" rel="noopener noreferrer">${esc(run.pageUrl)}</a>` :
+        run.pageUrl ? source(run.pageUrl) : ''}
+    </div>
+    <p class="result-detail-note">這是網站輸出的唯讀快照；我的標註不會更改計算結果。</p>
+    <section class="result-link-box" aria-label="紀錄關聯">
+      <p><span>目前關聯</span> ${associationLabel ? source(associationLabel, 'strong') : ''}
+        <span class="result-link-state">${linkState(association)}</span></p>
+      ${association.automatic ? '<p>結果回顯的 AL、K1、K2 與貼上值一致，其他可核對欄位沒有衝突。</p>' : ''}
+      ${currentSelectionLabel ? `<p><span>目前選取</span> ${source(currentSelectionLabel)}</p>` : ''}
+      <div>
+        <button type="button" class="text-button" data-result-action="link" data-result-id="${runId}"${disabled(!canLink)}>
+          ${association.status === 'pending' ? '確認並關聯至目前選取' : '關聯至目前選取'}
+        </button>
+        <button type="button" class="text-button" data-result-action="unlink" data-result-id="${runId}"
+          ${disabled(!association.patientId && !association.importId)}>取消關聯</button>
+      </div>
+      ${!canLink ? '<p class="small-note">請先選擇一筆測量。</p>' : ''}
+    </section>
+    ${(run.groups || []).map((group, index) => resultGroupMarkup(group, index, choices)).join('')}
+    <div class="result-annotation-note">
+      <span>網站已選與網站醒目只描述原網站狀態。</span>
+      <span>勾選我的標註，保存你要比較的候選項目。</span>
+    </div>
+    <div class="result-observed-forms">
+      ${formSnapshotMarkup(run.pastedForm, '貼上時已填入的欄位')}
+      ${formSnapshotMarkup(run.preCalculationForm, '按下 Calculate 前觀察的表單')}
+      ${formSnapshotMarkup(run.watchStartForm, '開始監看時的表單')}
+      ${formSnapshotMarkup(run.observedForm, '擷取當時的表單')}
+    </div>
+    <div class="result-detail-actions">
+      <button type="button" class="text-button danger-text" data-result-action="delete" data-result-id="${runId}">
+        ${icon('trash', 13)} 刪除紀錄</button><span></span>
+      <button type="button" class="button" data-close>關閉</button>
+      <button type="button" class="button primary" data-result-action="save-choices" data-result-id="${runId}">
+        ${icon('save', 13)} 儲存標註</button>
+    </div>
+  </div>`;
 }

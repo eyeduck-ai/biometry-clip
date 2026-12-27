@@ -51,47 +51,140 @@ async function fixture(t){
   // are adapted. Persistent/session operations run through the real services.
   const source=(await readFile(appUrl,'utf8')).replace(/^import '\.\/styles\.css';\r?\n/m,'').replace("import * as platform from './platform.js';",'const platform=globalThis.__appLibraryPlatform;').replace(/from '(\.\/[^']+)'/g,(_,path)=>`from '${new URL(path,appUrl).href}'`);
   await import(`data:text/javascript;base64,${Buffer.from(`${source}\n// ${crypto.randomUUID()}`).toString('base64')}`);
-  await until(()=>dom.window.document.querySelector('#patient-picker')?.value===patients[0].patient.id,'app initialization');
+  await until(()=>dom.window.document.querySelector('.active-identity')?.textContent.includes('SYNTHETIC-A'),'app initialization');
   const find=selector=>{const element=dom.window.document.querySelector(selector);assert.ok(element,`Missing UI control ${selector}`);return element;};
   const input=(selector,value)=>{const element=find(selector);element.value=value;element.dispatchEvent(new dom.window.Event('input',{bubbles:true}));};
-  const change=(selector,value)=>{const element=find(selector);element.value=value;element.dispatchEvent(new dom.window.Event('change',{bubbles:true}));};
   const click=selector=>find(selector).click();
-  return {dom,session,store,service,patients,find,input,change,click,get selectCalls(){return selectCalls;},delaySave(){holdSave={saved:deferred(),release:deferred()};return holdSave;}};
+  const notifyLibrary=value=>{for(const listener of libraryListeners)listener(structuredClone(value));};
+  return {dom,session,store,service,patients,find,input,click,notifyLibrary,get selectCalls(){return selectCalls;},delaySave(){holdSave={saved:deferred(),release:deferred()};return holdSave;}};
 }
 
-test('app patient and measurement selectors restore historical snapshots and save a separate repeat',async t=>{
+test('browsing the patient row leaves the shared case intact until a historical measurement is chosen',async t=>{
   const f=await fixture(t),b=f.patients[1];
-  f.change('#patient-picker',b.patient.id);
-  await until(()=>f.find('#patient-picker').value===b.patient.id&&f.find('#measurement-picker').value==='','patient activation');
-  assert.equal(f.find('[data-patient="age"]').value,'77');
-  f.change('#measurement-picker',b.measurement.id);
-  await until(()=>f.find('#measurement-picker').value===b.measurement.id&&f.find('#field-al').value==='25.50','historical measurement selection');
+  const before=await f.session.read();
+  assert.equal(f.find('#record-picker').hidden,true);
+  assert.equal(f.dom.window.document.querySelector('.record-picker,#patient-picker,#measurement-picker'),null);
+  assert.equal(f.find('.active-patient').getAttribute('aria-controls'),'record-picker');
+  f.find('.active-identity svg').dispatchEvent(new f.dom.window.MouseEvent('click',{bubbles:true}));
+  assert.equal(f.find('.active-patient').getAttribute('aria-expanded'),'true');
+  assert.equal(f.find('#record-picker [aria-current="true"]').dataset.loadMeasurement,before.selection.measurementId);
+  assert.equal(f.dom.window.document.querySelector('#record-picker [data-activate-patient]'),null);
+  assert.equal(f.dom.window.document.activeElement,f.find('#record-search'));
+  f.input('#record-search','synthetic-b');
+  assert.equal(f.dom.window.document.querySelectorAll('#record-picker [data-load-measurement]').length,1);
+  assert.deepEqual(await f.session.read(),before);
+  f.click(`#record-picker [data-load-measurement="${b.measurement.id}"]`);
+  await until(()=>f.find('#field-OD-al').value==='25.50','historical measurement selection');
+  assert.equal(f.find('#record-picker').hidden,true);
+  assert.equal((await f.session.read()).selection.measurementId,b.measurement.id);
   assert.equal(f.find('[data-patient="age"]').value,'70');
-  f.click('[data-eye="OS"]');assert.equal(f.find('#field-al').value,'26.20');f.click('[data-eye="OD"]');
-  f.input('#field-al','25.85');f.click('[data-action="save-measurement"]');
+  assert.equal(f.find('#field-OS-al').value,'26.20');
+  f.input('#field-OD-al','25.85');f.click('[data-action="save-measurement"]');
   await until(()=>f.dom.window.document.querySelector('#save-measurement-confirm'),'measurement save dialog');
   f.input('#measurement-label','SYNTHETIC repeat');f.click('#save-measurement-confirm');
-  await until(async()=>{const library=await f.store.read();return library.patients[1].measurements.length===2&&f.dom.window.document.querySelector('#measurement-picker')?.selectedOptions[0]?.textContent.includes('SYNTHETIC repeat');},'repeat saved and selected');
+  await until(async()=>{const library=await f.store.read();return library.patients[1].measurements.length===2&&f.find('.active-measurement').title.includes('SYNTHETIC repeat');},'repeat saved and selected');
   const records=(await f.store.read()).patients[1].measurements;
   assert.equal(records[0].eyes.OD.al,'25.50');assert.equal(records[1].eyes.OD.al,'25.85');assert.equal(records[1].eyes.OS.al,'26.20');
   assert.equal(records[1].patient.age,'70');assert.equal(records[1].source,'SYNTHETIC TEST DEVICE');
-  f.change('#measurement-picker',b.measurement.id);
-  await until(()=>f.find('#field-al').value==='25.50','baseline restored after repeat');
+  f.click('.active-patient');
+  assert.equal(f.find('#record-picker details[open] [aria-current="true"]').dataset.loadMeasurement,records[1].id);
+  const previous=await f.session.read();
+  f.click(`[data-pick-patient="${b.patient.id}"] summary`);
+  assert.equal(f.find('#record-picker details').open,false);
+  f.click(`[data-pick-patient="${b.patient.id}"] summary`);
+  assert.deepEqual(await f.session.read(),previous);
+  f.click(`#record-picker [data-load-measurement="${b.measurement.id}"]`);
+  await until(()=>f.find('#field-OD-al').value==='25.50','baseline restored after repeat');
+  assert.equal(f.find('#field-OS-al').value,'26.20');
+});
+
+test('Escape, clicking away and the patient details disclosure leave the case intact, while a new measurement uses the selected patient',async t=>{
+  const f=await fixture(t),b=f.patients[1],before=await f.session.read();
+  f.click('.active-patient');
+  const field=f.find('#record-search');
+  field.dispatchEvent(new f.dom.window.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+  assert.equal(f.dom.window.document.activeElement,f.find('.active-patient'));
+  assert.equal(f.find('#record-picker').hidden,true);
+  f.click('.active-patient');
+  f.click('.patient-details summary');
+  assert.equal(f.find('.patient-details').open,true);
+  assert.equal(f.find('.active-patient').getAttribute('aria-expanded'),'false');
+  assert.deepEqual(await f.session.read(),before);
+  f.click('.active-patient');
+  f.click('#record-picker [data-route="patients"]');
+  assert.equal(f.find('#tab-patients').textContent.trim(),'管理');
+  assert.equal(f.find('#manage-saved').getAttribute('aria-selected'),'true');
+  f.input('#patient-search','Synthetic B');
+  f.find(`[data-activate-patient="${b.patient.id}"]`).closest('details').querySelector('summary').click();
+  f.click(`[data-select-measurement="${b.measurement.id}"]`);
+  assert.deepEqual(await f.session.read(),before);
+  f.click(`[data-activate-patient="${b.patient.id}"]`);
+  await until(()=>f.dom.window.document.querySelector('[data-patient="age"]')?.value==='77','new measurement patient activation');
+  assert.equal(f.find('#field-OD-al').value,'');
+  assert.deepEqual((await f.session.read()).selection,{patientId:b.patient.id,measurementId:null});
+});
+
+test('another window filing an exam cannot cause a false change warning through storage key ordering',async t=>{
+  const f=await fixture(t);
+  const library=await f.service.read();
+  const reorder=object=>Object.fromEntries(Object.entries(object).reverse());
+  for(const patient of library.patients)for(const measurement of patient.measurements){
+    measurement.patient=reorder(measurement.patient);
+    measurement.eyes=reorder({OD:reorder(measurement.eyes.OD),OS:reorder(measurement.eyes.OS)});
+  }
+  f.notifyLibrary(library);
+  assert.equal(f.dom.window.document.querySelector('.measurement-changes'),null);
+  f.input('#field-OD-al','23.99');
+  assert.ok(f.find('.measurement-changes'));
+});
+
+test('editing a historical value shows a persistent save action until reverted or saved',async t=>{
+  const f=await fixture(t),original=f.patients[0].measurement;
+  const changes=()=>f.dom.window.document.querySelector('.measurement-changes');
+  assert.equal(changes(),null);
+  f.input('#field-OD-al','23.90');
+  assert.equal(f.find('.active-badge').textContent,'未保存');
+  assert.match(changes().textContent,/尚未保存/);
+  f.click('[data-action="save"]');
+  await until(()=>f.find('#toast').textContent.includes('歷史測量尚未更新'),'draft synced without updating the original');
+  assert.ok(changes());
+  assert.equal((await f.store.read()).patients[0].measurements[0].eyes.OD.al,'23.45');
+  f.input('#field-OD-al','23.45');
+  assert.equal(changes(),null);
+  f.input('#field-OD-al','23.90');
+  f.click('.measurement-changes [data-action="save-measurement"]');
+  await until(()=>f.dom.window.document.querySelector('#save-measurement-confirm'),'explicit save modes');
+  assert.ok(f.find('#new-measurement-copy').checked);
+  assert.equal(f.find('#save-measurement-confirm').textContent,'另存新測量');
+  assert.ok(f.find('.measurement-save-mode').textContent.includes(original.label));
+  f.click('#overwrite-measurement');
+  assert.equal(f.find('#save-measurement-confirm').textContent,'更新原測量');
+  assert.equal(f.find('#measurement-label').value,original.label);
+  f.input('#measurement-label','SYNTHETIC custom name');
+  f.click('#new-measurement-copy');
+  assert.equal(f.find('#measurement-label').value,'SYNTHETIC custom name');
+  f.click('#save-measurement-confirm');
+  await until(async()=>!changes()&&(await f.session.read()).selection.measurementId!==original.id,'new measurement selected');
+  const records=(await f.store.read()).patients[0].measurements;
+  assert.equal(records.length,2);
+  assert.equal(records[0].eyes.OD.al,'23.45');
+  assert.equal(records[1].eyes.OD.al,'23.90');
+  assert.equal(f.find('.active-badge').textContent,'已保存');
 });
 
 test('a saved measurement completion cannot auto-select over a case switched by another panel',async t=>{
   const f=await fixture(t),a=f.patients[0],b=f.patients[1];
-  f.input('#field-al','23.95');f.click('[data-action="save-measurement"]');
+  f.input('#field-OD-al','23.95');f.click('[data-action="save-measurement"]');
   await until(()=>f.dom.window.document.querySelector('#save-measurement-confirm'),'measurement save dialog');
   f.input('#measurement-label','SYNTHETIC delayed save');const delayed=f.delaySave();f.click('#save-measurement-confirm');
   await delayed.saved.promise;
   const current=await f.session.read();await f.service.selectMeasurement(b.patient.id,b.measurement.id,current.caseToken,current.revision,'other-panel');
-  assert.equal(f.find('#patient-picker').value,b.patient.id);assert.equal(f.find('#field-al').value,'25.50');
+  assert.match(f.find('.active-identity').textContent,/SYNTHETIC-B/);assert.equal(f.find('#field-OD-al').value,'25.50');
   delayed.release.resolve();
   await until(()=>f.find('#toast').textContent.includes('未自動切換'),'stale completion acknowledged');
   assert.equal(f.selectCalls,0);assert.equal((await f.session.read()).selection.patientId,b.patient.id);
   const saved=(await f.store.read()).patients.find(patient=>patient.id===a.patient.id).measurements;
-  assert.equal(saved.length,2);assert.equal(saved[1].eyes.OD.al,'23.95');assert.equal(f.find('#field-al').value,'25.50');
+  assert.equal(saved.length,2);assert.equal(saved[1].eyes.OD.al,'23.95');assert.equal(f.find('#field-OD-al').value,'25.50');
 });
 
 test('identity-only draft edits need confirmation and an outdated discard confirmation cannot switch cases',async t=>{
@@ -99,7 +192,9 @@ test('identity-only draft edits need confirmation and an outdated discard confir
   await f.service.activatePatient(a.patient.id,current.caseToken,current.revision,'other-panel');
   f.input('[data-patient="age"]','61');f.click('[data-action="save"]');
   await until(async()=>(await f.session.read()).data.patient.age==='61','identity draft synchronized');
-  f.change('#patient-picker',b.patient.id);
+  f.click('.active-patient');
+  f.input('#record-search','synthetic b');
+  f.click(`#record-picker [data-load-measurement="${b.measurement.id}"]`);
   await until(()=>f.dom.window.document.querySelector('#confirm-selection'),'identity-only discard confirmation');
   const before=await f.session.read();await f.session.patch({patient:{age:'62'}},before.caseToken,'other-panel');
   f.click('#confirm-selection');
@@ -109,7 +204,7 @@ test('identity-only draft edits need confirmation and an outdated discard confir
 
 test('a rejected overwrite displays its error inside the still-open save dialog and preserves the saved record',async t=>{
   const f=await fixture(t),a=f.patients[0],b=f.patients[1];
-  f.input('#field-al','23.90');f.click('[data-action="save-measurement"]');
+  f.input('#field-OD-al','23.90');f.click('[data-action="save-measurement"]');
   await until(()=>f.dom.window.document.querySelector('#save-measurement-confirm'),'measurement save dialog');
   f.click('#overwrite-measurement');
   const before=await f.store.read();
@@ -139,9 +234,9 @@ test('patient management edits identity and synchronizes active historical ident
 
 test('copy measurement button creates and opens a separate editable snapshot; saving updates only that copy',async t=>{
   const f=await fixture(t),a=f.patients[0];f.click('[data-route="patients"]');f.click(`[data-copy-measurement="${a.measurement.id}"]`);
-  await until(async()=>(await f.store.read()).patients[0].measurements.length===2&&f.dom.window.document.querySelector('#measurement-picker')?.selectedOptions[0]?.textContent.includes('副本'),'copy saved and opened');
+  await until(async()=>(await f.store.read()).patients[0].measurements.length===2&&f.find('.active-measurement').title.includes('副本'),'copy saved and opened');
   const copy=(await f.store.read()).patients[0].measurements[1];assert.notEqual(copy.id,a.measurement.id);
-  f.input('#field-al','23.87');f.click('[data-action="save-measurement"]');
+  f.input('#field-OD-al','23.87');f.click('[data-action="save-measurement"]');
   await until(()=>f.dom.window.document.querySelector('#save-measurement-confirm'),'edit copied measurement dialog');
   assert.equal(f.find('#overwrite-measurement').checked,true);assert.equal(f.find('#measurement-label').value,copy.label);
   f.click('#save-measurement-confirm');
@@ -165,10 +260,11 @@ test('batch measurement selection deletes chosen records after one confirmation 
 
 test('editing an existing measurement opens the saved record and defaults save to that record',async t=>{
   const f=await fixture(t),a=f.patients[0];f.click('[data-route="patients"]');f.click(`[data-edit-measurement="${a.measurement.id}"]`);
-  await until(()=>f.dom.window.document.querySelector('#field-al'),'edit measurement loaded');
-  f.input('#field-al','23.66');f.click('[data-action="save-measurement"]');
+  await until(()=>f.dom.window.document.querySelector('#field-OD-al'),'edit measurement loaded');
+  f.input('#field-OD-al','23.66');f.click('[data-action="save-measurement"]');
   await until(()=>f.dom.window.document.querySelector('#save-measurement-confirm'),'edit save dialog');
   assert.equal(f.find('#overwrite-measurement').checked,true);assert.equal(f.find('#measurement-label').value,a.measurement.label);
+  assert.equal(f.find('#save-measurement-confirm').textContent,'更新原測量');
   f.click('#save-measurement-confirm');
   await until(async()=>(await f.store.read()).patients[0].measurements[0].eyes.OD.al==='23.66','original saved from edit mode');
   assert.equal((await f.store.read()).patients[0].measurements.length,1);

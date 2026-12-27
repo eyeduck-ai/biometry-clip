@@ -16,9 +16,173 @@ function fixture(t,width=1280,height=800,options={}) {
 
 test('initial floating panel uses compact dimensions and remains inside the viewport',()=>{
   const rect=initialPanelGeometry({width:1280,height:800});
-  assert.deepEqual(rect,{x:908,y:248,width:360,height:540});
-  assert.equal(PANEL_SIZE.pillHeight,38);
+  assert.deepEqual(rect,{x:948,y:248,width:320,height:540});
+  assert.equal(initialPanelGeometry({width:1024,height:768}).width,300);
+  assert.equal(initialPanelGeometry({width:1240,height:768}).width,310);
+  assert.equal(initialPanelGeometry({width:1920,height:1080}).width,320);
 });
+
+test('initial placement prefers clear corners and otherwise covers the smallest area of controls',()=>{
+  const viewport={width:1280,height:800};
+  const bottomRight={left:990,right:1110,top:690,bottom:735};
+  const right={left:1060,right:1200,top:250,bottom:300};
+  const bottomLeft={left:95,right:205,top:650,bottom:720};
+  const topLeft={left:65,right:85,top:100,bottom:120};
+  assert.deepEqual(initialPanelGeometry(viewport,[bottomRight]),{x:948,y:12,width:320,height:540});
+  assert.deepEqual(initialPanelGeometry(viewport,[bottomRight,right]),{x:12,y:248,width:320,height:540});
+  assert.deepEqual(initialPanelGeometry(viewport,[bottomRight,right,bottomLeft,topLeft]),{x:12,y:12,width:320,height:540});
+});
+
+test('placement reads only form bounds once and leaves the source and manual position untouched',t=>{
+  const {dom,runtime}=fixture(t);
+  const input=dom.window.document.querySelector('#calculator input');
+  let reads=0;
+  Object.defineProperty(input,'value',{get(){assert.fail('must not access field contents');}});
+  input.getBoundingClientRect=()=>{reads++;return {left:1100,right:1180,top:320,bottom:360};};
+  const other=createFloatingShell({document:dom.window.document,window:dom.window,runtime});
+  t.after(()=>other.destroy());
+  assert.equal(other.expand(42).geometry.x,PANEL_SIZE.margin);
+  other.move(500,160);
+  other.minimize();
+  assert.deepEqual(other.expand().geometry,{x:500,y:160,width:320,height:540});
+  assert.equal(reads,1);
+  assert.equal(input.getAttribute('value'),'43.25');
+});
+
+test('compact panel avoids the restored form at both corners and returns to its prior expanded dock',t=>{
+  const {dom,shell}=fixture(t,1280,775);
+  const doc=dom.window.document;
+  doc.body.innerHTML='<form><input id="MainContent_PatientNo"><button>Toolbar</button></form>';
+  const expanded=shell.expand(42).geometry;
+  const toolbar=doc.querySelector('button'),input=doc.querySelector('input');
+  toolbar.getBoundingClientRect=()=>({left:1100,right:1200,top:8,bottom:56});
+  input.getBoundingClientRect=()=>shell.elements.host.querySelector('style')
+    ?{left:700,right:800,top:710,bottom:740}
+    :{left:1020,right:1140,top:710,bottom:740};
+  const compact=shell.minimize().geometry;
+  assert.equal(compact.x,974);
+  assert.ok(compact.y>56&&compact.y+compact.height<710);
+  assert.deepEqual(shell.expand().geometry,expanded);
+  input.getBoundingClientRect=()=>({left:1020,right:1140,top:0,bottom:775});
+  assert.equal(shell.minimize().geometry.x,12);
+  assert.deepEqual(shell.expand().geometry,expanded);
+  shell.minimize();
+  shell.move(85,45);
+  assert.equal(shell.expand().geometry.x,85);
+});
+
+test('ESCRS rechecks the dock when the form margin finishes animating and respects a new manual position',async t=>{
+  const {dom,runtime}=fixture(t,1600,969);
+  dom.reconfigure({url:'https://iolcalculator.escrs.org/'});
+  const {document}=dom.window;
+  document.body.innerHTML='<div class="mud-main-content"><form class="mud-form"><input><button></button></form></div>';
+  const shell=createFloatingShell({document,window:dom.window,runtime});
+  t.after(()=>shell.destroy());
+  const main=document.querySelector('.mud-main-content');
+  const input=main.querySelector('input');
+  let transition;
+  main.getAnimations=()=>[{transitionProperty:'margin-right',finished:transition.promise}];
+  main.querySelector('button').getBoundingClientRect=()=>({left:1400,right:1500,top:8,bottom:56});
+  for(const manual of [false,true]){
+    transition=Promise.withResolvers();
+    shell.expand(42);
+    input.getBoundingClientRect=()=>({left:1000,right:1200,top:885,bottom:941});
+    assert.equal(shell.minimize().geometry.y,895);
+    if(manual)shell.move(1350,855);
+    input.getBoundingClientRect=()=>({left:1350,right:1520,top:885,bottom:941});
+    transition.resolve();
+    await new Promise(resolve=>setImmediate(resolve));
+    const {y,height}=shell.getState().geometry;
+    if(manual)assert.equal(y,855);
+    else assert.ok(y>56&&y+height<885);
+  }
+});
+
+test('narrow Barrett windows keep the original table scrollable beside the docked panel, never when collapsed',t=>{
+  const {dom,shell}=fixture(t,1024,808);
+  const doc=dom.window.document;
+  doc.body.innerHTML='<form><div class="page"><input id="MainContent_PatientNo"><input id="MainContent_Axlength0" value="24.38"></div></form>';
+  const original=doc.body.innerHTML;
+  const style=()=>shell.elements.host.querySelector('style');
+  shell.expand(42);
+  assert.match(style().textContent,/body > form:has\(#MainContent_PatientNo\)/);
+  assert.match(style().textContent,/margin-right: 324px/);
+  assert.match(style().textContent,/overflow-x: auto/);
+  dom.window.innerWidth=1440;
+  dom.window.dispatchEvent(new dom.window.Event('resize'));
+  assert.equal(shell.getState().geometry.x,1128);
+  shell.minimize();assert.equal(style(),null);
+  shell.expand();shell.move(12,12);
+  assert.match(style().textContent,/margin-left: 324px/);
+  shell.move(190,100);assert.equal(style(),null);
+  shell.move(12,12);assert.ok(style()?.isConnected);
+  shell.close();
+  assert.equal(doc.body.innerHTML,original);
+  assert.equal(doc.querySelector('[data-biometry-floating]'),null);
+});
+
+test('docked DGS reserves space only while expanded, preserves the form and releases the space on close',t=>{
+  const {dom,runtime}=fixture(t,1280,720);
+  dom.reconfigure({url:'https://iolsolver.com/regular'});
+  const {document}=dom.window;
+  document.body.innerHTML='<div id="app" class="v-application"><main class="v-main"><form><div class="container ghost"><input value="23.45"></div></form></main></div>';
+  const original=document.body.innerHTML;
+  const shell=createFloatingShell({document,window:dom.window,runtime});
+  t.after(()=>shell.destroy());
+  const gutter=()=>shell.elements.host.querySelector('style');
+  assert.deepEqual(shell.expand(42).geometry,{x:948,y:12,width:320,height:540});
+  assert.match(gutter().textContent,/margin-right: max\(344px/);
+  assert.deepEqual(shell.minimize().geometry,{x:974,y:12,width:294,height:62});
+  assert.equal(gutter(),null);
+  shell.expand();assert.ok(gutter());
+  shell.move(12,12);assert.match(gutter().textContent,/margin-left:/);
+  shell.move(400,100);assert.equal(gutter(),null);
+  shell.move(948,12);
+  dom.window.innerWidth=1440;
+  dom.window.dispatchEvent(new dom.window.Event('resize'));
+  assert.equal(shell.getState().geometry.x,1108);
+  dom.window.innerWidth=800;
+  dom.window.dispatchEvent(new dom.window.Event('resize'));
+  assert.equal(gutter(),null);
+  dom.window.innerWidth=1280;
+  dom.window.dispatchEvent(new dom.window.Event('resize'));
+  assert.ok(gutter()?.isConnected);
+  shell.close();
+  assert.equal(document.querySelector('[data-biometry-floating]'),null);
+  assert.equal(document.body.innerHTML,original);
+});
+
+for(const [url,form] of [
+  ['https://www.iolformula.com/','<div class="container"><form class="kf_form"><input id="Patient"></form></div>'],
+  ['https://cookeformula.com/','<div id="root"><main><input id="od-al"></main></div>'],
+  ['https://www.evoiolcalculator.com/Toric.aspx','<form><input id="txtAL"></form>'],
+  ['https://iolcalculator.escrs.org/','<div class="mud-main-content"><form class="mud-form"><input></form></div>'],
+]){
+  test('only an expanded, docked calculator reserves space at '+url,t=>{
+    const {dom,runtime}=fixture(t,1024,768);
+    dom.reconfigure({url});
+    const {document}=dom.window;
+    document.body.innerHTML='<main>Terms</main>';
+    const shell=createFloatingShell({document,window:dom.window,runtime});
+    t.after(()=>shell.destroy());
+    const gutter=()=>shell.elements.host.querySelector('style');
+    shell.expand(42);
+    assert.equal(gutter(),null);
+    document.body.innerHTML=form;
+    const original=document.body.innerHTML;
+    shell.expand(42);
+    assert.match(gutter().textContent,/width: calc\(100% - 324px\)/);
+    assert.match(gutter().textContent,/margin-right: 324px/);
+    shell.move(12,200);
+    assert.match(gutter().textContent,/margin-left: 324px/);
+    shell.minimize();
+    assert.equal(gutter(),null);
+    shell.expand();assert.ok(gutter()?.isConnected);
+    shell.move(80,100);assert.equal(gutter(),null);
+    shell.close();
+    assert.equal(document.body.innerHTML,original);
+  });
+}
 
 test('geometry stays reachable when moved, resized, or opened in a small viewport',()=>{
   const cases=[
@@ -53,11 +217,16 @@ test('toolbar opens, collapses and expands one iframe without disturbing the web
   assert.ok(new URL(frame.src).searchParams.get('panelToken').length>=16);
   assert.equal(host.textContent,'');
   const frameIdentity=frame;
+  const original=shell.getState().geometry;
   assert.equal(shell.toggle(42).expanded,false);
-  assert.equal(shell.getState().geometry.height,38);
+  assert.deepEqual(shell.getState().geometry,{x:974,y:726,width:294,height:62});
+  assert.equal(shell.elements.frame,frameIdentity);
+  assert.equal(frame.isConnected,true);
+  assert.equal(frame.hidden,false);
+  assert.equal(dom.window.document.body.innerHTML,before);
   assert.equal(shell.toggle(42).expanded,true);
   assert.equal(shell.elements.frame,frameIdentity);
-  assert.equal(shell.getState().geometry.height,540);
+  assert.deepEqual(shell.getState().geometry,original);
 });
 
 test('close removes only the overlay and opens again with its source tab identifier',t=>{
@@ -71,17 +240,16 @@ test('close removes only the overlay and opens again with its source tab identif
   assert.equal(new URL(shell.elements.frame.src).searchParams.get('tabId'),'42');
 });
 
-test('temporarily hiding for screenshot preserves collapsed state and iframe contents',t=>{
+test('collapsed panel keeps the iframe visible for the patient label and quick paste until closed',t=>{
   const {shell}=fixture(t);
-  shell.expand(42);shell.minimize();
+  shell.expand(42);
   const frame=shell.elements.frame;
-  assert.equal(shell.hide().visible,false);
-  assert.equal(shell.elements.host.style.display,'none');
-  const restored=shell.restore();
-  assert.equal(restored.visible,true);
-  assert.equal(restored.expanded,false);
+  const compact=shell.minimize();
+  assert.equal(compact.visible,true);
+  assert.equal(compact.expanded,false);
   assert.equal(shell.elements.frame,frame);
   assert.equal(shell.elements.host.style.display,'block');
+  assert.equal(shell.close().visible,false);
 });
 
 test('keyboard moves and resizes the panel while the dedicated header controls remain usable',t=>{
@@ -152,9 +320,8 @@ test('reinjection installs exactly one runtime listener and rejects another exte
   assert.equal(reply,undefined);assert.equal(first.getState().open,false);
   listeners[0]({type:'biometry:toggle-floating',tabId:42},{id:runtime.id},value=>{reply=value;});
   assert.equal(reply.expanded,true);
-  listeners[0]({type:'biometry:hide-floating'},{id:runtime.id},()=>{});
-  assert.equal(first.getState().visible,false);
-  listeners[0]({type:'biometry:restore-floating'},{id:runtime.id},()=>{});
+  listeners[0]({type:'biometry:toggle-floating',tabId:42},{id:runtime.id},()=>{});
+  assert.equal(first.getState().expanded,false);
   assert.equal(first.getState().visible,true);
   listeners[0]({type:'biometry:show-floating',tabId:42},{id:runtime.id},()=>{});
   assert.equal(first.getState().expanded,true);
@@ -289,11 +456,11 @@ test('close and destroy cancel readiness deadlines; reopening uses a fresh token
   timers.advance(50000);assert.equal(shell.getState().open,false);
 });
 
-test('minimize and screenshot hide preserve a matching ready state without refreshing the frame',t=>{
+test('minimize and expand preserve a matching ready state without refreshing the frame',t=>{
   const {shell,timers,status}=diagnosticFixture(t);shell.expand(42);
   shell.handleMessage(status('ready'));
   const src=shell.elements.frame.src;
-  shell.minimize();shell.hide();shell.restore();shell.expand();
+  shell.minimize();shell.expand();
   assert.equal(shell.getState().panelStatus.phase,'ready');
   assert.equal(shell.elements.frame.src,src);
   assert.equal(timers.count,0);
@@ -352,6 +519,14 @@ test('unexpected srcdoc recovery requires an explicit toolbar action and does no
   assert.equal(shell.getState().expanded,true);
   assert.notEqual(shell.getState().panelStatus.panelToken,before.panelStatus.panelToken);
   assert.equal(timers.count,1);
+});
+
+test('settings gear addresses just the expanded panel through its current token',async t=>{
+  const {shell,runtime}=fixture(t);shell.expand(42);
+  const messages=[];
+  runtime.sendMessage=async message=>{messages.push(message);return {ok:true};};
+  shell.elements.settingsButton.click();
+  assert.deepEqual(messages,[{type:'biometry:panel-settings',tabId:42,panelToken:shell.getState().panelStatus.panelToken}]);
 });
 
 test('shell defaults to English and switches labels without navigating or replacing its live panel',async t=>{

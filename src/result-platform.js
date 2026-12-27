@@ -4,9 +4,9 @@ import {createMemoryResultStore} from './result-store.js';
 export const resultExtension = Boolean(globalThis.chrome?.runtime?.id);
 const preview = createMemoryResultStore();
 
-export async function resultTabs() {
+export async function resultTabs(hostTabId) {
   if (!resultExtension) return [];
-  const tabs = await chrome.tabs.query({});
+  const tabs = hostTabId == null ? await chrome.tabs.query({}) : [await chrome.tabs.get(hostTabId)];
   return tabs.flatMap(tab => {
     const site = matchResultSite(tab.url);
     return site ? [{id: tab.id, active: tab.active, siteId: site.id, siteName: site.name, title: `#${tab.id}`}] : [];

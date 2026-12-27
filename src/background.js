@@ -12,8 +12,17 @@ import {matchResultSite} from './result-sites.js';
 const store = createSessionStore(chrome.storage.session);
 const library = createLibraryService(createLibraryStore(chrome.storage.local),store);
 const qa=createQaBackend(chrome.storage,chrome.runtime.id);
-const transfers=createTabTransfer(chrome,{readSession:()=>store.read(),readLensCatalog:async()=>(await chrome.storage.local.get('biometryLensCatalog')).biometryLensCatalog});
-const results=createResultService(chrome,{readSession:()=>store.read(),readLibrary:()=>library.read()});
+const results=createResultService(chrome,{readSession:()=>store.read(),readLibrary:()=>library.read(),readImports:()=>store.loadImports()});
+const transfers=createTabTransfer(chrome,{results,readSession:()=>store.read(),readLensCatalog:async()=>(await chrome.storage.local.get('biometryLensCatalog')).biometryLensCatalog});
+
+async function updateResultLinks(ids,operation,filing){
+  const result=await operation;
+  if(ids?.length&&!result.cleanupFailed){
+    try{await results.remapImports(ids,filing?{patientId:result.patientId,measurementIds:result.measurementIds}:undefined);}
+    catch{result.resultLinkFailed=true;}
+  }
+  return result;
+}
 chrome.tabs.onUpdated?.addListener(results.reconnect);
 chrome.tabs.onRemoved?.addListener(results.removed);
 async function protectStorage() {
@@ -86,6 +95,10 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   }
   const operations = {
     'biometry:session:read': () => store.read(),
+    'biometry:session:load-imports': () => store.loadImports(),
+    'biometry:session:stage-imports': () => store.stageImports(message),
+    'biometry:session:select-import': () => store.selectImport(message),
+    'biometry:session:remove-imports': () => updateResultLinks(message.ids,store.removeImports(message),false),
     'biometry:session:patch': () => store.patch(message.patch, message.caseToken, message.clientId,message.revision),
     'biometry:session:clear': () => store.clear(message.caseToken, message.clientId),
     'biometry:session:replace': () => store.replace(message.data, message.caseToken, message.revision, message.clientId),
@@ -97,7 +110,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     'biometry:library:delete-measurements': () => library.deleteMeasurements({...message.options,clientId:message.clientId}),
     'biometry:library:duplicate-measurement': () => library.duplicateMeasurement(message.options),
     'biometry:library:import-patients': () => library.importPatients(message.patients,message.expectedLibraryRevision),
-    'biometry:library:import-measurements': () => library.importMeasurements(message.options),
+    'biometry:library:import-measurements': () => updateResultLinks(message.options.importIds,library.importMeasurements({...message.options,clientId:message.clientId}),true),
     'biometry:library:save-measurement': () => library.saveMeasurement(message.options),
     'biometry:library:activate-patient': () => library.activatePatient(message.patientId,message.caseToken,message.revision,message.clientId),
     'biometry:library:select-measurement': () => library.selectMeasurement(message.patientId,message.measurementId,message.caseToken,message.revision,message.clientId),

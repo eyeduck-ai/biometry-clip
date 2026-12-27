@@ -1,6 +1,14 @@
 # Validation evidence and limits
 
-This page consolidates the useful evidence from the earlier 0.3 validation logs. It preserves the version and type of each check; results from different versions or environments are not combined into a new pass rate. Current release checks are recorded in [0.4.0 validation](validation-0.4.0.md).
+The checks below distinguish synthetic tests, installed-extension checks and live calculator observations. See [calculator transfer checks](supported-sites.md), [result adapter verification](calculation-results.md#adapter-verification) and [0.4.0 validation](validation-0.4.0.md) for their respective scopes.
+
+## Exam comparison on the development branch
+
+The unpacked extension was tested in an isolated Chromium 149 profile using synthetic records for both eyes, three saved exams and one temporary import under the same patient ID. The test used five formulas and included records for a different patient to check separation. It ran locally without submitting data to calculators.
+
+The 300 px panel and wide workbench displayed four dates together. Checks covered the unshaded target summary, per-formula marks in detailed views, navigation by power and formula, return to the selected dates, dimming, folding and Kavg placement. These checks cover display and interaction with recorded predictions. They do not assess formula accuracy.
+
+## Earlier validation scope
 
 | Evidence | Recorded scope | What it does not establish |
 | --- | --- | --- |

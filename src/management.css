@@ -1,0 +1,136 @@
+.patient-management {
+  container-type: inline-size;
+  color: #303336;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.patient-management [hidden] { display: none; }
+.management-controls {
+  display: grid;
+  gap: 7px;
+  padding: 9px 0 7px;
+  background: #fff;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.management-controls [role=tablist] {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 3px;
+  border-radius: 7px;
+  background: #eceeef;
+}
+.management-controls [role=tab] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px;
+  border-radius: 5px;
+  color: #494e52;
+  font-weight: 600;
+}
+.management-controls [role=tab]:hover { background: #dfe1e3; }
+.management-controls [aria-selected=true],
+.management-controls [aria-selected=true]:hover { background: #33373a; color: #fff; }
+.management-controls [role=tab] span { font-size: 11px; font-weight: 400; }
+#patient-search { width: 100%; min-height: 34px; padding: 5px 10px; font-size: 12px; }
+#patient-search::placeholder { color: #686c71; }
+.patient-management .management-note { color: #555b60; font-size: 11px; line-height: 1.55; margin: 3px 0 8px; }
+.patient-management .empty-note { color: #555b60; font-size: 12px; text-align: center; }
+.patient-management input[type=checkbox] { accent-color: #35393d; margin: 0; flex: none; width: 15px; height: 15px; }
+.patient-management .check-line { color: #42474a; font-size: 11px; }
+.patient-management .imports-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+  padding: 0 0 7px;
+}
+.patient-management .checked-count { font-size: 11px; }
+.patient-management [data-action=archive-imports] { margin-left: auto; }
+.patient-management .import-record[aria-current=true] button:disabled {
+  opacity: 1;
+  background: #41464a;
+  border-color: #41464a;
+  color: white;
+  cursor: default;
+}
+.imports-actions [data-action=archive-imports] { grid-row: 2; grid-column: 2; }
+.patient-management .library-toolbar { margin: 3px 0 10px; gap: 5px; }
+.patient-management .library-toolbar .button { font-size: 11px; min-height: 31px; padding: 5px 7px; }
+.patient-management .text-button { font-size: 11px; }
+.patient-management .import-group { border-top: 1px solid #d9dcdf; }
+.patient-management .group-heading {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 8px;
+  background: #f4f5f6;
+  cursor: pointer;
+}
+.group-heading strong { flex: 1; overflow-wrap: anywhere; }
+.group-heading small { color: #53595f; font-size: 11px; }
+.patient-management .import-record { border-top: 0; padding: 9px 8px; }
+.patient-management .import-record + .import-record { border-top: 1px solid #e8eaeb; }
+.patient-management .import-record label { gap: 8px; }
+.patient-management .import-description { display: grid; min-width: 0; gap: 2px; line-height: 1.4; }
+.patient-management .import-actions { display: grid; justify-items: center; gap: 5px; flex: none; }
+.patient-management .import-record[aria-current=true],
+.patient-management .measurement-record.selected {
+  border-left: 0;
+  background: #eceeef;
+  box-shadow: inset 3px 0 #383c40;
+  color: #24282c;
+}
+.patient-management .record-in-use {
+  flex: none;
+  border-radius: 4px;
+  padding: 3px 6px;
+  font-size: 10px;
+  font-weight: 600;
+  color: #fff;
+  background: #41464a;
+}
+.patient-management .patient-record > summary { cursor: pointer; padding: 6px 3px; }
+.patient-management .patient-record > summary > span:first-child { flex: 1; }
+.patient-management .patient-record > summary > svg { flex: none; }
+.patient-management .patient-record > summary strong,
+.patient-management .measurement-description strong,
+.patient-management .import-description strong { color: #262b2e; font-size: 12px; font-weight: 600; }
+.patient-management .patient-record > summary small,
+.patient-management .record-date, .patient-management .measurement-description time,
+.patient-management .measurement-description small, .patient-management .import-record small {
+  color: #555b60;
+  font-size: 11px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.patient-management .record-actions { padding: 0 3px 5px; }
+.patient-management .measurement-bulk { padding: 3px 8px; background: #f5f6f7; }
+.patient-management .patient-record .measurement-record {
+  grid-template-columns: 15px minmax(0,1fr);
+  gap: 6px 8px;
+  padding: 9px 8px;
+}
+.patient-management .measurement-actions { grid-column: 2; justify-content: flex-end; flex-wrap: wrap; }
+.patient-management .measurement-actions .record-in-use { margin-right: auto; }
+.patient-management .measurement-actions .button { min-height: 29px; font-size: 11px; }
+/* A very short panel needs its full scroll area for the patient rows. */
+@media (max-height: 440px) {
+  .management-controls { position: static; }
+}
+@media (min-height: 441px) {
+  .panel-scroll:has(.patient-management) { scroll-padding-top: 96px; }
+}
+@container (min-width: 490px) {
+  .management-controls { grid-template-columns: minmax(270px,1fr) 1fr; padding-top: 16px; gap: 12px; }
+  .patient-management [data-action=archive-imports] { margin-left: 0; }
+  .patient-management .library-toolbar { gap: 9px; }
+  .patient-management .library-toolbar .text-button { margin-left: auto; }
+  .patient-management .patient-record .measurement-record { grid-template-columns: 15px minmax(0,1fr) auto; }
+  .patient-management .patient-record .measurement-actions { grid-column: 3; }
+  .patient-management .import-actions { display: flex; gap: 10px; }
+}

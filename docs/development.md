@@ -33,17 +33,20 @@ The production build uses stable extension entry names and excludes development-
 | Area | Main modules | Responsibility |
 | --- | --- | --- |
 | Interface | `src/app.js`, `src/styles.css`, `src/i18n.js` | Editor, workflow and responsive presentation |
-| Shared draft | `src/editor-state.js`, `src/session-store.js` | Per-eye updates, revision/case-token guards and session state |
-| Patient library | `src/library-store.js` | Patient/measurement CRUD and append-only validated import |
+| Shared draft | `src/editor-state.js`, `src/session-store.js` | Per-eye updates, revision and case guards, temporary imports and recent selections |
+| Patient library | `src/library-store.js`, `src/record-picker.js`, `src/management-ui.js`, `src/imports-ui.js` | Switch exams, file temporary records and manage saved measurements |
 | Browser transport | `src/platform.js`, `src/background.js` | Chrome messaging, active tabs, permissions and storage ownership |
 | Site integration | `src/sites.js`, `src/adapters/`, `src/bridge.js`, `src/tab-transfer.js` | URL matching, field inspection/read/fill, eyes, modes and units |
 | Calculator results | `src/result-sites.js`, `src/result-probe.js`, `src/result-adapters/`, `src/result-service.js`, `src/result-store.js` | Result-page matching, DOM capture, per-tab watches and IndexedDB history |
+| Result comparisons | `src/result-comparison.js`, `src/exam-history.js`, `src/exam-results.js`, `src/exam-history-ui.js`, `src/prediction-target.js` | Current-exam and cross-date views, confirmed links, per-eye targets and nearest SE |
 | Lens data | `src/iol-data.js`, `src/lens-*`, `src/escrs-constants.js` | Load shared IOL data, resolve calculator menu options and query site-specific presets |
-| Import and OCR | `src/ocr/` | Native PDF routing, selected-page rasterization, local/cloud OCR and field evidence |
+| Import and OCR | `src/import-files.js`, `src/parser-interchange.js`, `src/ocr/` | Detect file types, validate JSON, extract native PDF text and recognize images |
 | Review | `src/import-review-ui.js`, `src/import-preview.js`, `src/import-progress.js` | OD/OS candidates, bounded source preview, resource cleanup and elapsed time |
 | Exchange | `src/interchange.js`, `schemas/` | Versioned public JSON contract |
 
-The service worker owns shared storage mutations. Independent panels send guarded field updates instead of replacing a whole stale case. Saved measurements are snapshots; ordinary draft edits do not write through to the patient library.
+The service worker owns shared storage mutations. Panels share the active draft in `chrome.storage.session` and send guarded field updates. Each panel keeps its own target tab and paste eye. Editing a temporary import updates the session copy. Editing a saved measurement leaves the library snapshot unchanged until the user saves. Save any temporary records you need before reloading the extension.
+
+To check comparisons, use synthetic records for both eyes, multiple dates and at least two formulas with adjacent powers. Verify that the target summary has no shading, a tie remains visible in the full series, and switching between a power and a formula keeps the eye, lens and dates. Run `node --test tests/result-comparison.test.js tests/exam-history-ui.test.js tests/exam-results.test.js` for the corresponding DOM and data checks.
 
 The editor is intentionally separate from page adapters. Site scripts exchange validated field data rather than executing report text or importing arbitrary page code. Recognition evidence is transient; only explicit cleaned patient/eye fields enter saved cases and interchange JSON.
 

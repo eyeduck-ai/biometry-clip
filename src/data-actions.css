@@ -1,0 +1,97 @@
+/* Data, settings and backup actions in the four-tab panel. */
+.brand-actions .settings-gear { color: #e3e4e6; }
+.brand-actions .settings-gear:hover,
+.brand-actions .settings-gear[aria-pressed=true] { color: #fff; background: #ffffff26; }
+.panel-scroll.drag-over { outline: 2px dashed #71767b; outline-offset: -4px; }
+.data-import kbd {
+  font: 10px "Segoe UI", sans-serif;
+  color: #696e75;
+  background: #f4f4f2;
+  border: 1px solid #e3e3e1;
+  padding: 1px 4px;
+  border-radius: 4px;
+}
+.file-options > summary, .backup-options > summary, .case-tools .import-advanced > summary {
+  list-style: none;
+  cursor: pointer;
+}
+.file-options[open] > summary { background: #f2f2f0; border-color: #8e9295; }
+.file-options > summary svg:last-child, .backup-options > summary svg:last-child { transform: rotate(90deg); }
+.file-options[open] > summary svg:last-child, .backup-options[open] > summary svg:last-child { transform: rotate(-90deg); }
+.data-import .import-methods, .case-tools .import-advanced > div, .backup-options > div,
+.transfer-options .transfer-menu {
+  position: absolute;
+  right: 0;
+  z-index: 8;
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1px;
+  padding: 4px;
+  border: 1px solid #dadcde;
+  border-radius: 8px;
+  background: white;
+  box-shadow: 0 4px 18px #24282d1c;
+  max-height: min(260px, 60dvh);
+  overflow: auto;
+}
+.data-import .import-methods, .backup-options > div { top: calc(100% + 4px); }
+.data-import .import-methods { width: min(100%, 210px); }
+.compact-panel .data-import .import-method, .case-tools .import-advanced > div .text-button,
+.backup-options > div .text-button {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  min-height: 33px;
+  width: 100%;
+  background: transparent;
+  color: #43484e;
+  padding: 6px 10px;
+  gap: 8px;
+  font-size: 12px;
+  margin: 0;
+  border: 0;
+  border-radius: 4px;
+  text-align: left;
+  cursor: pointer;
+}
+.compact-panel .data-import .import-method:hover, .compact-panel .data-import .import-method:focus-within,
+.case-tools .import-advanced > div .text-button:hover, .backup-options > div .text-button:hover,
+.backup-options > div label:focus-within, .transfer-menu .check-line:hover { background: #f1f2f2; }
+.data-import .import-method kbd { margin-left: auto; }
+.compact-panel .data-import .import-method > svg:first-of-type { flex: none; margin: 0; width: 16px; }
+.compact-panel .data-import .import-method > span { order: 0; flex: 1; }
+.compact-panel .data-import .import-method small { margin: 1px 0 0; color: #666d74; font-size: 11px; line-height: 1.4; }
+.compact-panel .data-import .import-method { min-height: 39px; }
+.compact-panel .data-import .import-method kbd { flex: none; white-space: nowrap; }
+#paste-help { color: #545c63; font-size: 12px; }
+#paste-content {
+  width: 100%;
+  margin-top: 10px;
+  height: 124px;
+  max-height: 40dvh;
+  resize: vertical;
+  font: 12px/1.5 Consolas, monospace;
+}
+#paste-content:placeholder-shown {
+  padding-top: min(49px, 15dvh);
+  text-align: center;
+  border-style: dashed;
+  background: #f8f9fa;
+}
+#paste-content::placeholder { color: #555c63; font: 13px "Segoe UI", "Microsoft JhengHei", sans-serif; }
+.case-tools .import-advanced, .library-toolbar .backup-options { position: relative; margin: 0; }
+.case-tools .import-advanced > div { bottom: calc(100% + 4px); }
+.case-tools .import-advanced > div { width: min(225px, 75vw); }
+.case-tools .import-advanced .text-button { margin: 0; }
+.library-toolbar .backup-options { margin-left: auto; align-self: center; }
+.library-toolbar .backup-options > div { width: 166px; }
+.compact-panel .transfer-options[open] { box-shadow: none; background: transparent; border: 0; padding: 0; z-index: 5; }
+.compact-panel .transfer-options[open] > summary { margin: 0; }
+.compact-panel .action-footer { position: relative; }
+.compact-panel .transfer-options { position: static; }
+.transfer-options .transfer-menu { right: 10px; bottom: 100%; width: min(252px, 90vw); }
+.transfer-menu .check-line { font-size: 11px; min-height: 28px; padding: 4px 7px; border-radius: 4px; cursor: pointer; }
+.transfer-menu .capture-hint { margin: 0; padding: 0 9px 6px; font-size: 10px; color: #70757b; line-height: 1.4; }
+@media (max-width: 300px) {
+  .embedded .compact-panel .panel-tabs svg { display: none; }
+}

@@ -5,7 +5,6 @@
   "version": "0.5.4",
   "minimum_chrome_version": "140",
   "permissions": [
-    "activeTab",
     "scripting",
     "storage"
   ],
@@ -60,7 +59,8 @@
     },
     {
       "resources": [
-        "index.html"
+        "index.html",
+        "src/ocr/sandbox.html"
       ],
       "matches": [
         "https://iolcalculator.escrs.org/*",

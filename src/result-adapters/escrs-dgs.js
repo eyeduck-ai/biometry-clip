@@ -48,6 +48,21 @@ function contextFromCard(card, sourceLabel, eye) {
 }
 
 const ESCRS_ECHO_FIELDS = {AL:['al','mm'],ACD:['acd','mm'],LT:['lt','mm'],CCT:['cct','µm'],WTW:['wtw','mm'],K1:['k1','D'],K2:['k2','D'],n:['kIndex','']};
+// The shared numeric reader also supports axes. An angular value must not
+// become a lens power, target or postoperative refraction in the SE matrix.
+function escrsDiopters(text) {
+  const value = /(?:°|deg)$/i.test(text) ? undefined : resultNumber(text);
+  // Match the numeric limit in normalizeResultGroups before deciding whether
+  // an incomplete website mark can survive normalization.
+  return value?.length <= 32 ? value : undefined;
+}
+
+// textContent also includes hidden descendants. Require the whole result
+// cell to be visible before treating its text as a label or numeric reading.
+function visibleCell(cell) {
+  return isResultVisible(cell) && [...cell.querySelectorAll('*')].every(child=>!resultText(child) || isResultVisible(child));
+}
+
 function textWithBreaks(node) {
   const copy=node.cloneNode(true);
   for(const br of copy.querySelectorAll('br'))br.replaceWith(' ');
@@ -64,7 +79,8 @@ function escrsContext(scope, eye) {
       if(cells.some(cell=>cell.colSpan!==1 || cell.rowSpan!==1))continue;
       for(let i=0;i+1<cells.length;i+=2) {
         const label=resultText(cells[i]),value=resultText(cells[i+1]);
-        if(!labels.has(label) || !cells[i].querySelector('strong') || !value || !isResultVisible(cells[i+1]))continue;
+        if(!labels.has(label) || !cells[i].querySelector('strong') || !value ||
+            !visibleCell(cells[i]) || !visibleCell(cells[i+1]))continue;
         if(values.has(label))duplicates.add(label);else values.set(label,value);
       }
     }
@@ -82,7 +98,7 @@ function escrsContext(scope, eye) {
   const lens=values.get('IOL') || '',separator=lens.indexOf(' - ');
   const manufacturer=separator>0?lens.slice(0,separator):'';
   const lensModel=separator>0?lens.slice(separator+3):lens;
-  const targetRefraction=resultNumber(values.get('TARGET'));
+  const targetRefraction=escrsDiopters(values.get('TARGET'));
   if(targetRefraction!==undefined)inputEcho.target=targetRefraction;
   const option=values.get('OPTION') || '';
   if(option==='Toric')inputEcho.toric=true;
@@ -105,7 +121,8 @@ function readEscrsRegularMatrix(table, context) {
   if(!isResultVisible(table) || table.querySelector('input,select,textarea,table'))return [];
   const sourceRows=[...table.rows].filter(isResultVisible);
   const header=sourceRows[0],cells=header?[...header.cells]:[];
-  if(cells.length<2 || resultText(cells[0])!=='SE PWR (D)' || cells.some(cell=>cell.colSpan!==1 || cell.rowSpan!==1))return [];
+  if(cells.length<2 || resultText(cells[0])!=='SE PWR (D)' ||
+      cells.some(cell=>cell.colSpan!==1 || cell.rowSpan!==1 || !visibleCell(cell)))return [];
   const columns=[];
   for(const cell of cells.slice(1)) {
     const names=cell.querySelectorAll('strong');if(names.length!==1)return [];
@@ -116,19 +133,31 @@ function readEscrsRegularMatrix(table, context) {
     columns.push({formula,label:textWithBreaks(cell),constant:{name:constant[1],value:constant[2]}});
   }
   const groups=columns.map(column=>({...context,formula:column.formula,sourceLabel:['SE PWR (D)',context.sourceLabel].filter(Boolean).join(' · '),constants:[column.constant],rows:[]}));
+  const invalidColumns=new Set();
   for(const row of sourceRows.slice(1,251)) {
     const rowCells=[...row.cells];
-    if(rowCells.length!==cells.length || rowCells.some(cell=>cell.colSpan!==1 || cell.rowSpan!==1 || !isResultVisible(cell)))continue;
-    const rawPower=resultText(rowCells[0]),iolPower=resultNumber(rawPower);if(iolPower===undefined)continue;
+    if(rowCells.length!==cells.length || rowCells.some(cell=>cell.colSpan!==1 || cell.rowSpan!==1 || !visibleCell(cell)))continue;
+    const rawPower=resultText(rowCells[0]),iolPower=escrsDiopters(rawPower);
     for(let index=0;index<columns.length;index++) {
-      const cell=rowCells[index+1],raw=resultText(cell);if(!raw)continue;
-      const predictedRefraction=resultNumber(raw);
-      // A nonempty malformed cell remains auditable as raw text, without a
-      // fabricated refraction (the live Cooke zero cell can contain "-+0.00").
-      groups[index].rows.push({iolPower,...(predictedRefraction!==undefined?{predictedRefraction}:{}),...(cell.classList.contains('is-target')?{highlighted:true}:{}),rawCells:[{label:'SE PWR (D)',value:rawPower},{label:columns[index].label,value:raw}]});
+      const cell=rowCells[index+1],raw=resultText(cell),highlighted=cell.classList.contains('is-target');
+      if(!highlighted && (!raw || iolPower===undefined))continue;
+      const predictedRefraction=escrsDiopters(raw);
+      // Keep incomplete marks on their original cell. Dropping the mark would
+      // let automatic pairing silently substitute a neighboring power. If both
+      // numbers are missing the record format cannot preserve that mark.
+      if(iolPower===undefined && predictedRefraction===undefined){
+        invalidColumns.add(index);
+        continue;
+      }
+      groups[index].rows.push({
+        ...(iolPower!==undefined?{iolPower}:{}),
+        ...(predictedRefraction!==undefined?{predictedRefraction}:{}),
+        ...(highlighted?{highlighted:true}:{}),
+        rawCells:[{label:'SE PWR (D)',value:rawPower},{label:columns[index].label,value:raw}],
+      });
     }
   }
-  return groups.filter(group=>group.rows.length);
+  return groups.filter((group,index)=>group.rows.length && !invalidColumns.has(index));
 }
 
 function readEscrsToricMatrix(table, spherical) {
