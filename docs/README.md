@@ -35,6 +35,7 @@ Research records describe observations at a particular version and date. The con
 - [Cloud OCR technical notes](ocr-cloud-0312.md): hosted API integration and bounded representative-page comparison.
 - [ESCRS constants](research-escrs-constants-039.md), [ESCRS Toric](research-escrs-toric-039.md), [lens catalog](research-lens-catalog.md), [other lens sources](research-lens-other-038.md).
 - [APACRS](research-apacrs.md), [TECNIS](research-tecnis.md), [DGS controls](research-dgs-controls.md), [special modes](research-modes-037.md).
+- [Field mappings for other calculators](research-other-sites.md) and [cylinder display preferences](research-display-preferences.md).
 - [Earlier OCR design](ocr.md) and [panel loading diagnostics](panel-loading-diagnostics.md): implementation history, not current setup instructions.
 
 Private input reports, patient identifiers, API credentials and raw screenshots are excluded from this documentation. A reference to a local evidence artifact in an archived record does not imply that the private artifact is distributed with the repository.
