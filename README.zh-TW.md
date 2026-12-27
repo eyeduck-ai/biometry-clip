@@ -6,14 +6,14 @@ Biometry-Clip 是 Chrome 擴充功能，可將同一份眼部生物測量資料�
 
 ## 安裝
 
-需要 **Chrome 140 以上版本**。
+在 Chrome 線上應用程式商店上架前，可將 [v0.6.0 發佈頁](https://github.com/eyeduck-ai/biometry-clip/releases/tag/v0.6.0)分享給同事。只需 **Chrome 140 以上版本**，無須申請開發者帳號或安裝 Node.js。
 
-1. 將發佈 ZIP 解壓至固定資料夾，確認內有 `manifest.json`。
-2. 開啟 `chrome://extensions`，啟用「開發人員模式」，選「載入未封裝項目」。
-3. 選擇解壓資料夾，並將 **Biometry-Clip** 固定在工具列。
-4. 開啟[支援網站](docs/supported-sites.md)，點擊擴充功能圖示。
+1. 下載 **Assets** 下的 [biometry-clip-0.6.0.zip](https://github.com/eyeduck-ai/biometry-clip/releases/download/v0.6.0/biometry-clip-0.6.0.zip)，請略過 **Source code** 原始碼壓縮檔。
+2. 將 ZIP 完整解壓到固定資料夾。安裝後請保留這個資料夾。
+3. 開啟 `chrome://extensions`，啟用「開發人員模式」，點「載入未封裝項目」，選取含有 `manifest.json` 的資料夾。
+4. 將 **Biometry-Clip** 固定在工具列。開啟[支援網站](docs/supported-sites.md)，點擊圖示。在「資料」頁的空白個案試填右眼 OD 的 K1 **43**、K2 **44**，確認 Kavg 顯示 **43.50 D**。使用前請清空測試值。
 
-從原始碼建置時，選擇產生的 `dist` 資料夾。更新時維持相同安裝路徑，重新載入擴充功能，再重新整理計算網站分頁。移動未封裝資料夾可能改變擴充功能的 Chrome 識別與本機資料歸屬。
+**手動更新**前，請先保存暫存檢查並備份病人資料庫。將新版檔案解壓到原安裝路徑並覆蓋舊檔，在 `chrome://extensions` 點 **Biometry-Clip** 的「重新載入」，再重新整理計算網站分頁。請勿移除擴充功能，以免遺失本機紀錄。
 
 ## 跨站帶入測量資料
 

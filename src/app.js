@@ -33,7 +33,7 @@ import {createResultController} from './result-controller.js';
 
 const app=document.querySelector('#app');
 const JSON_IMPORT_LIMIT=10_000_000;
-const extensionVersion=(()=>{try{return chrome.runtime.getManifest().version;}catch{return '0.5.4';}})();
+const extensionVersion=(()=>{try{return chrome.runtime.getManifest().version;}catch{return '0.6.0';}})();
 const query=new URLSearchParams(location.search);
 const floating=query.get('view')==='floating';
 const hostTabId=platform.getFloatingTabId();

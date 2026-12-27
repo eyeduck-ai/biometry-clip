@@ -2,7 +2,7 @@
 
 The checks below distinguish synthetic tests, installed-extension checks and live calculator observations. See [calculator transfer checks](supported-sites.md), [result adapter verification](calculation-results.md#adapter-verification) and [0.4.0 validation](validation-0.4.0.md) for their respective scopes.
 
-## Exam comparison on the development branch
+## Exam comparison in 0.6.0
 
 The unpacked extension was tested in an isolated Chromium 149 profile using synthetic records for both eyes, three saved exams and one temporary import under the same patient ID. The test used five formulas and included records for a different patient to check separation. It ran locally without submitting data to calculators.
 

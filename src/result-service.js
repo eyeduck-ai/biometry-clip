@@ -26,7 +26,7 @@ export function createResultService(chrome, {readSession, readLibrary, readImpor
   newId = () => crypto.randomUUID(), now = () => new Date().toISOString()} = {}) {
   const inFlight = new Map();
   const sessionStorage = chrome.storage.session;
-  const adapterVersion = chrome.runtime.getManifest?.()?.version || '0.5.4';
+  const adapterVersion = chrome.runtime.getManifest?.()?.version || '0.6.0';
 
   function serialize(tabId, work) {
     const task = (inFlight.get(tabId) || Promise.resolve()).catch(() => {}).then(work);

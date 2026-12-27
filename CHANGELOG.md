@@ -2,7 +2,11 @@
 
 Current user documentation is maintained in the [documentation index](docs/README.md). The [consolidated validation evidence](docs/validation-evidence.md) preserves each check's version and scope; it is not a cumulative claim that every website or report was retested for each release.
 
-## Unreleased
+## 0.6.0
+
+[Download the Chrome extension](https://github.com/eyeduck-ai/biometry-clip/releases/download/v0.6.0/biometry-clip-0.6.0.zip) · [Install or update](README.md#install) · [繁體中文](README.zh-TW.md)
+
+Before updating, save any temporary exams you need. Reloading the extension clears session storage. Keep the same unpacked folder for updates.
 
 - Edit OD and OS side by side in **Data** and select the eye to paste independently. Show the patient ID, exam date and paste action in the collapsed panel. [Transfer workflow](docs/user-guide.md#cross-site-measurements)
 - Import JSON, images and PDFs from one menu. Structured single measurements open directly, while images and PDF pages retain field review. Remove page screenshots and the `activeTab` permission. [Import formats](docs/parser-exchange.md)
