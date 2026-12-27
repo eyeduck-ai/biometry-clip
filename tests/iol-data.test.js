@@ -53,7 +53,7 @@ test('retired IDs resolve in selection and search, including a model reclassifie
   assert.equal(entries.get(currentLensId('model:sifi:MINIWELL')).kind, 'family');
   const oldId = 'model:ophtec:PC565';
   assert.deepEqual(plan(oldId, 'escrs').selections.map(s => s.label), ['Ophtec', 'PC 565']);
-  assert.match(lensMarkup({ catalog, data: { iolCatalogId: oldId } }), /value="model:ophtec:565" selected/);
+  assert.match(lensMarkup({ catalog, data: { eyes: { OD: { iolCatalogId: oldId } } } }), /value="model:ophtec:565" selected/);
   assert.match(lensMarkup({ catalog, search: 'SofPort AO' }), /value="model:bausch-lomb:LI61AO"/);
 });
 

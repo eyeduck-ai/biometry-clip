@@ -21,7 +21,7 @@ OpenCV 的 Emscripten binding 內含 `new Function`，因此本機推論在 `src
 
 v0.3.1：主面板的 `worker-src` 為 `'self'`，不包含 `blob:`。PDF 讀取會直接建立封裝內的 module worker，透過 `PDFWorker` 的 port 傳給文件載入程序，並在完成或失敗時釋放文件與 worker。不能只設定 PDF.js `workerSrc`：目前版本會將 `chrome-extension:` 的 opaque URL origin 誤判為跨來源，進而建立不符合 MV3 CSP 的 blob wrapper。PaddleOCR 使用 `worker:false`，ORT 使用 `numThreads:1`、`proxy:false`，不需要放寬 worker CSP。
 
-模型與 WASM 的允許路徑由 sandbox HTML 的封裝位置推導，必須精確等於同套件的 `vendor-ocr/`。不使用 `URL.origin` 判斷 extension 套件：自訂 `chrome-extension:` scheme 在部分 URL 實作會回傳 `null`。靜態資源經 manifest 的 `web_accessible_resources` 提供給 opaque sandbox；此清單只包含程式與模型，不包含病例或 API key。
+模型與 WASM 的允許路徑由 sandbox HTML 的封裝位置推導，必須精確等於同套件的 `vendor-ocr/`。不使用 `URL.origin` 判斷 extension 套件：自訂 `chrome-extension:` scheme 在部分 URL 實作會回傳 `null`。`assets/*` 與 `vendor-ocr/*` 由 `web_accessible_resources` 提供給隔離頁。浮窗內的 `src/ocr/sandbox.html` 和 `index.html` 共用計算網站清單，避免 Chrome 在載入巢狀頁面時阻擋本機 OCR。隔離頁只接受同套件父頁面的工作。
 
 執行使用 WASM、單執行緒，避免 side panel 依賴 SharedArrayBuffer 或 cross-origin isolation。本機辨識不傳送圖片到網路。
 

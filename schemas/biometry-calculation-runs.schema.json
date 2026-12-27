@@ -70,6 +70,14 @@
       ],
       "additionalProperties": false
     },
+    "pastedInputs": {
+      "type": "object",
+      "description": "Numeric fields successfully filled for this eye during the paste.",
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)$"
+      }
+    },
     "preCalculationForm": {
       "type": "object",
       "properties": {
@@ -343,6 +351,29 @@
             },
             "measurementId": {
               "type": "string"
+            },
+            "importId": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Session-local temporary exam reference, replaced by the saved patient and measurement references on filing."
+            },
+            "automatic": {
+              "const": true,
+              "description": "The current link was confirmed automatically using the applied values and result echoes."
+            }
+          },
+          "dependentSchemas": {
+            "importId": {
+              "properties": {
+                "status": {"enum": ["pending", "confirmed"]},
+                "patientId": {"const": ""},
+                "measurementId": {"const": ""}
+              }
+            },
+            "automatic": {
+              "properties": {
+                "status": {"const": "confirmed"}
+              }
             }
           },
           "required": [
@@ -389,7 +420,23 @@
         },
         "preCalculationForm": {
           "$ref": "#/$defs/preCalculationForm"
+        },
+        "pastedEye": {
+          "enum": ["OD", "OS", "OU"]
+        },
+        "pastedForm": {
+          "type": "object",
+          "properties": {
+            "OD": {"$ref": "#/$defs/pastedInputs"},
+            "OS": {"$ref": "#/$defs/pastedInputs"}
+          },
+          "required": ["OD", "OS"],
+          "additionalProperties": false
         }
+      },
+      "dependentRequired": {
+        "pastedEye": ["pastedForm"],
+        "pastedForm": ["pastedEye"]
       },
       "required": [
         "id",

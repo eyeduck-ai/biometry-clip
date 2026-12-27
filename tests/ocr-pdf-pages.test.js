@@ -38,6 +38,19 @@ test('usable PDF text skips raster and models and visits only selected pages',as
   assert.equal(output.candidates.eyes.OD.al,'23.45');assert.equal(output.candidates.eyes.OS.al,'24.10');assert.equal(output.pages[0].method,'pdf-text');
 });
 
+test('a mixed PDF reads native measurements on one page and runs OCR only on its scanned page',async()=>{
+  const original=fixture(),scan=fixture({text:{items:[]}});
+  const pdf={numPages:2,getPage:async pageNumber=>pageNumber===1?original.page:scan.page};
+  const text='OD OS\nK1 42.10 42.20\nK2 43.00 43.50';
+  let runs=0;
+  const output=await recognizePdfPages(pdf,{pages:[1,2],createCanvas:scan.options.createCanvas,
+    recognizeBlob:async()=>{runs++;return {text,candidates:parseBiometry(text),warnings:[]};}});
+  assert.equal(runs,1);
+  assert.deepEqual(output.pages,[{pageNumber:1,method:'pdf-text'},{pageNumber:2,method:'pdf-ocr'}]);
+  assert.equal(output.candidates.eyes.OD.al,'23.45');
+  assert.equal(output.candidates.eyes.OS.k1,'42.20');
+});
+
 test('force image recognition bypasses text shortcuts and bounds canvas pixels before inference',async()=>{
   const f=fixture(),output=await recognizePdfPages(f.pdf,{...f.options,pages:[2],forceOcr:true});
   assert.equal(f.calls.includes('text'),false);assert.equal(f.calls.includes('ocr'),true);

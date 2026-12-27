@@ -68,6 +68,10 @@ function selectTab(id,{show=true}={}){
 }
 async function runtimeMessage(message){
   try{
+    if(message.type==='biometry:panel-settings'){
+      toPanel({type:'qa:open-settings',tabId:currentTab,panelToken:message.panelToken});
+      return {ok:true};
+    }
     if(message.type==='biometry:ui-language:get')return {ok:true,language:normalizeUiLanguage(localValues[UI_LANGUAGE_KEY])};
     if(message.type==='biometry:ui-language:set'){
       if(!isUiLanguage(message.language))throw new Error('Unsupported interface language.');
@@ -78,6 +82,10 @@ async function runtimeMessage(message){
     if(message.type==='biometry:prepare-eye')return {ok:true,result:await transfers.prepareEye(message.tabId,message.options)};
     const operations={
       'biometry:session:read':()=>store.read(),
+      'biometry:session:load-imports':()=>store.loadImports(),
+      'biometry:session:stage-imports':()=>store.stageImports(message),
+      'biometry:session:select-import':()=>store.selectImport(message),
+      'biometry:session:remove-imports':()=>store.removeImports(message),
       'biometry:session:patch':()=>store.patch(message.patch,message.caseToken,message.clientId,message.revision),
       'biometry:session:clear':()=>store.clear(message.caseToken,message.clientId),
       'biometry:session:replace':()=>store.replace(message.data,message.caseToken,message.revision,message.clientId),
@@ -85,6 +93,7 @@ async function runtimeMessage(message){
       'biometry:library:create-patient':()=>library.createPatient(message.patient,message.expectedLibraryRevision),
       'biometry:library:update-patient':()=>library.updatePatient(message.patientId,message.patient,message.expectedLibraryRevision),
       'biometry:library:import-patients':()=>library.importPatients(message.patients,message.expectedLibraryRevision),
+      'biometry:library:import-measurements':()=>library.importMeasurements({...message.options,clientId:message.clientId}),
       'biometry:library:save-measurement':()=>library.saveMeasurement(message.options),
       'biometry:library:activate-patient':()=>library.activatePatient(message.patientId,message.caseToken,message.revision,message.clientId),
       'biometry:library:select-measurement':()=>library.selectMeasurement(message.patientId,message.measurementId,message.caseToken,message.revision,message.clientId),

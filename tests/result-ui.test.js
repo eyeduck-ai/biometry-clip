@@ -20,8 +20,8 @@ function runFixture() {
 const documentFor = markup => new JSDOM(markup).window.document;
 
 test('history exposes all controls and keeps numeric details lazy', () => {
-  const document = documentFor(resultHistoryMarkup({targets: [{id: 7, site: {name: 'Calculator'}, title: 'Tab title'}], targetId: 7, watch: {watching: true}, runs: [runFixture()], sites: [{id: 'synthetic', name: 'Calculator'}], patients: [{id: 'patient-1', patient: {patientId: 'CASE-1'}}], cursor: ['time', 'id'], isExtension: true}));
-  for (const key of ['target', 'siteId', 'patientId', 'eye']) assert.ok(document.querySelector(`[data-result-control="${key}"]`), key);
+  const document = documentFor(resultHistoryMarkup({scope:'all', targets: [{id: 7, site: {name: 'Calculator'}, title: 'Tab title'}], targetId: 7, watch: {watching: true}, runs: [runFixture()], sites: [{id: 'synthetic', name: 'Calculator'}], patients: [{id: 'patient-1', patient: {patientId: 'CASE-1'}}], cursor: ['time', 'id'], isExtension: true}));
+  for (const key of ['target', 'siteId', 'patientId', 'eye', 'status']) assert.ok(document.querySelector(`[data-result-control="${key}"]`), key);
   for (const action of ['watch', 'capture', 'refresh', 'more', 'export-json', 'export-csv', 'open']) assert.ok(document.querySelector(`[data-result-action="${action}"]`), action);
   assert.equal(document.querySelector('[data-result-action="watch"]').getAttribute('aria-pressed'), 'true');
   assert.equal(document.querySelector('[data-result-action="capture"]').disabled, false);
@@ -40,7 +40,7 @@ test('capture is unavailable in browser preview or without an exact target tab',
 });
 
 test('filters preserve selection and protect source option labels from translation', () => {
-  const document = documentFor(resultHistoryMarkup({sites: [{id: 'site-1', name: 'SOURCE SITE'}], patients: [{id: 'patient-1', patient: {name: 'SOURCE PATIENT'}}], filter: {siteId: 'site-1', patientId: 'patient-1', eye: 'OS'}}));
+  const document = documentFor(resultHistoryMarkup({scope:'all', sites: [{id: 'site-1', name: 'SOURCE SITE'}], patients: [{id: 'patient-1', patient: {name: 'SOURCE PATIENT'}}], filter: {siteId: 'site-1', patientId: 'patient-1', eye: 'OS'}}));
   assert.equal(document.querySelector('[data-result-control="siteId"]').value, 'site-1');
   assert.equal(document.querySelector('[data-result-control="patientId"]').value, 'patient-1');
   assert.equal(document.querySelector('[data-result-control="eye"]').value, 'OS');
@@ -55,7 +55,7 @@ test('history and details escape all source strings and identifiers', () => {
   run.groups[0].formula = '<script>alert(1)</script>';
   run.groups[0].lensModel = '<svg onload=alert(1)>';
   run.groups[0].rows[0].rawCells = [{label: '<img src=x>', value: '<script>source</script>'}];
-  for (const markup of [resultHistoryMarkup({runs: [run]}), resultDetailMarkup(run, {associationLabel: '<img src=x>', currentSelectionLabel: '<script>patient</script>'})]) {
+  for (const markup of [resultHistoryMarkup({scope:'all', runs: [run]}), resultDetailMarkup(run, {associationLabel: '<img src=x>', currentSelectionLabel: '<script>patient</script>'})]) {
     const document = documentFor(markup);
     assert.equal(document.querySelectorAll('script,img,[onclick],[onerror],[onload]').length, 0);
     assert.ok(document.body.textContent.includes('<script>'));
@@ -112,6 +112,20 @@ test('unsafe source URLs are displayed as text without creating clickable links'
     assert.equal(document.querySelectorAll('a').length, 0);
     assert.ok(document.querySelector('.result-detail-source').textContent.includes(url));
   }
+});
+
+test('confirmed temporary links show their evidence and a separate collapsed paste snapshot', () => {
+  const run = runFixture();
+  run.association = {importId:'session-123456',status:'confirmed',automatic:true};
+  run.pastedForm = {OD:{al:'21.00',k1:'42.60',k2:'43.20'}};
+  const document = documentFor(resultDetailMarkup(run, {canLink:true}));
+  assert.equal(document.querySelector('.result-link-state').textContent, '已自動關聯');
+  assert.match(document.querySelector('.result-link-box').textContent, /AL、K1、K2/);
+  assert.equal(document.querySelector('[data-result-action=unlink]').disabled, false);
+  const first = document.querySelector('.result-form-snapshot');
+  assert.equal(first.open, false);
+  assert.match(first.textContent, /貼上時已填入的欄位/);
+  assert.match(first.textContent, /43.20/);
 });
 
 test('empty/loading lists disable exports and render an accessible status', () => {

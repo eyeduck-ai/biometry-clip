@@ -2,18 +2,20 @@ import {messages as coreMessages,rules as coreRules} from './locales/en-core.js'
 import {messages as helpMessages,rules as helpRules} from './locales/en-help.js';
 import {messages as parserMessages,rules as parserRules} from './locales/en-parser.js';
 import {messages as resultsMessages,rules as resultsRules} from './locales/en-results-ui.js';
+import {comparisonEnglish} from './locales/en-comparison.js';
+import {workflowEnglish} from './locales/en-workflow.js';
 import {messages as secondaryMessages,rules as secondaryRules} from './locales/en-secondary.js';
 
 // Interface language is an explicit preference. It does not depend on the
 // browser locale and never changes the vocabulary of stored clinical data.
 let currentLanguage='en';
-const messages={...secondaryMessages,...coreMessages,...helpMessages,...parserMessages,...resultsMessages};
+const messages={...secondaryMessages,...coreMessages,...helpMessages,...parserMessages,...resultsMessages,...comparisonEnglish,...workflowEnglish};
 const rules=[...(coreRules||[]),...(secondaryRules||[]),...(helpRules||[]),...parserRules,...resultsRules];
 const textSources=new WeakMap();
 const attributeSources=new WeakMap();
 const activeObservers=new Set();
-const attributes=['aria-label','title','placeholder','alt'];
-const dataSelects=new Set(['patient-picker','measurement-picker','lens-picker','lens-source-picker','target-tab']);
+const attributes=['aria-label','title','placeholder','alt','label'];
+const dataSelects=new Set(['patient-picker','measurement-picker','lens-picker-OD','lens-picker-OS','lens-source-picker-OD','lens-source-picker-OS','target-tab']);
 const protectedTags=new Set(['SCRIPT','STYLE','PRE','CODE','NOSCRIPT','TEMPLATE']);
 
 export function normalizeLanguage(value){

@@ -56,60 +56,112 @@ async function fixture(t,{language='en',languageApi=true}={}){
   const appUrl=new URL('../src/app.js',import.meta.url);
   const source=(await readFile(appUrl,'utf8')).replace(/^import '\.\/styles\.css';\r?\n/m,'').replace("import * as platform from './platform.js';",'const platform=globalThis.__appI18nPlatform;').replace(/from '(\.\/[^']+)'/g,(_,path)=>`from '${new URL(path,appUrl).href}'`);
   await import(`data:text/javascript;base64,${Buffer.from(`${source}\n// ${crypto.randomUUID()}`).toString('base64')}`);
-  await until(()=>dom.window.document.querySelector('#field-al')?.value==='23.45'&&dom.window.document.querySelector('#language-toggle'),'app and language initialize');
+  await until(()=>dom.window.document.querySelector('#field-OD-al')?.value==='23.45'&&dom.window.document.querySelector('#language-toggle'),'app and language initialize');
   const find=selector=>{const element=dom.window.document.querySelector(selector);assert.ok(element,`Missing UI control ${selector}`);return element;};
   return {dom,session,store,calls,find,click:selector=>find(selector).click(),externalLanguage:value=>{for(const listener of languageListeners)listener(value);}};
 }
 function writes(f){return f.calls.filter(call=>call.type!=='save-language');}
 
-test('JSON paste dialog changes language without replacing or translating the pasted document',async t=>{
-  const f=await fixture(t);f.click('[data-route="import"]');f.click('[data-action="paste-json"]');
-  const input=f.find('#json-paste-content');input.value='{"patient_id":"設定","eyes":{"OD":{},"OS":{}}}';const before=input.value;
-  assert.match(f.find('#dialog-title').textContent,/Paste JSON/);assert.match(f.find('#import-pasted-json').textContent,/Import JSON/);
-  f.click('#language-toggle');assert.equal(f.find('#json-paste-content'),input);assert.equal(input.value,before);assert.equal(f.find('#dialog-title').textContent,'貼上 JSON');assert.equal(writes(f).length,0);
+test('the unified import menu and paste dialog switch language without changing the pasted document',async t=>{
+  const f=await fixture(t);f.click('#tab-data');f.click('.file-options summary');
+  assert.match(f.find('.file-options summary').textContent,/Import data/);
+  assert.match(f.find('#data-files').closest('label').textContent,/Choose files/);
+  assert.match(f.find('.file-options [data-action="paste-data"]').textContent,/Paste data/);
+  f.click('[data-action="paste-data"]');
+  assert.equal(f.find('.file-options').open,false);
+  const input=f.find('#paste-content');input.value='{"patient_id":"設定","eyes":{"OD":{},"OS":{}}}';const before=input.value;
+  assert.match(f.find('#dialog-title').textContent,/Paste data/);
+  assert.equal(f.find('#import-pasted-data').textContent.trim(),'Import');
+  f.click('#language-toggle');
+  assert.equal(f.find('#paste-content'),input);assert.equal(input.value,before);
+  assert.equal(f.find('#dialog-title').textContent,'貼上資料');
+  assert.equal(f.find('#import-pasted-data').textContent.trim(),'匯入');
+  assert.equal(writes(f).length,0);
 });
 
 test('app without language persistence APIs still opens in English and protects synthetic patient/source labels',async t=>{
   const f=await fixture(t,{languageApi:false});
   assert.equal(f.dom.window.document.documentElement.lang,'en');
   assert.equal(f.find('#tab-data').textContent.trim(),'Data');
-  assert.equal(f.find('#tab-patients').textContent.trim(),'Patients');
+  assert.equal(f.find('#tab-patients').textContent.trim(),'Manage');
   assert.equal(f.find('#case-name').textContent,'資料');
-  assert.equal(f.find('#patient-picker').selectedOptions[0].textContent,'資料');
-  assert.ok(f.find('#measurement-picker').selectedOptions[0].textContent.startsWith('匯入 · '));
+  f.click('.active-patient');
+  assert.equal(f.find('#record-picker h2').textContent,'Recently used');
+  const active=f.find('#record-picker [data-load-measurement][aria-current="true"]');
+  assert.equal(active.querySelector('strong').textContent,'資料');
+  assert.ok(active.title.endsWith(' · 匯入'));
+  assert.equal(f.find('#record-picker [data-route="patients"]').textContent.trim(),'View all patients and manage records');
   assert.equal(f.find('[data-patient="surgeonName"]').value,'設定');
-  assert.equal(f.find('#field-cct').value,'543');
+  assert.equal(f.find('#field-OD-cct').value,'543');
   const before=await f.session.read();
-  f.click('[data-route="patients"]');
+  f.click('#record-picker [data-route="patients"]');
+  assert.match(f.find('#manage-imports').textContent,/Temporary records/);
+  assert.match(f.find('#manage-saved').textContent,/Saved/);
+  assert.equal(f.find('#patient-search').placeholder,'Search by patient ID or name');
+  assert.equal(f.find('.workbench-help h1').textContent,'Manage patients and measurements');
   assert.equal(f.find('.patient-record summary strong').textContent,'資料');
   assert.equal(f.find('.measurement-description strong').textContent,'匯入');
   assert.equal(f.find('.measurement-description small [data-i18n-skip]').textContent,'設定');
   f.click('#language-toggle');
   assert.equal(f.find('#tab-data').textContent.trim(),'資料');
+  assert.equal(f.find('#tab-patients').textContent.trim(),'管理');
+  assert.match(f.find('#manage-imports').textContent,/暫存資料/);
+  assert.match(f.find('#manage-saved').textContent,/已保存/);
+  assert.equal(f.find('#patient-search').placeholder,'搜尋病人 ID 或姓名');
   assert.equal(f.find('.patient-record summary strong').textContent,'資料');
   assert.equal(f.find('.measurement-description strong').textContent,'匯入');
   assert.deepEqual(await f.session.read(),before);assert.deepEqual(writes(f),[]);
+});
+
+test('quick search keeps its value and patient identity across languages without changing the shared draft',async t=>{
+  const f=await fixture(t),before=await f.session.read();
+  f.click('.active-patient');
+  const field=f.find('#record-search');
+  assert.equal(field.placeholder,'Search by patient ID or name');
+  assert.equal(f.find('#record-picker [role="group"]').getAttribute('aria-label'),'Switch patient or exam');
+  const search=value=>{
+    field.value=value;
+    field.dispatchEvent(new f.dom.window.Event('input',{bubbles:true}));
+  };
+  search('NO-MATCH');
+  assert.equal(f.find('.record-list [role="status"]').textContent,'No matching records');
+  f.externalLanguage('zh-TW');
+  assert.equal(f.find('#record-search'),field);
+  assert.equal(field.value,'NO-MATCH');
+  assert.equal(field.placeholder,'搜尋病人 ID 或姓名');
+  assert.equal(f.find('.record-list [role="status"]').textContent,'找不到符合的紀錄');
+  search('資料');
+  f.externalLanguage('en');
+  assert.equal(field.value,'資料');
+  assert.equal(f.find('.record-list [data-load-measurement] strong').textContent,'資料');
+  assert.equal(f.dom.window.document.querySelector('#record-picker [data-activate-patient]'),null);
+  assert.deepEqual(await f.session.read(),before);
+  assert.deepEqual(writes(f),[]);
 });
 
 test('saved Chinese preference and manual switch preserve the same fields, open details and caret without saving case data',async t=>{
   const f=await fixture(t,{language:'zh-TW'});
   assert.equal(f.dom.window.document.documentElement.lang,'zh-Hant');
   assert.equal(f.find('#tab-data').textContent.trim(),'資料');
-  const form=f.find('#biometry-form'),field=f.find('#field-al'),details=f.find('.patient-details'),lens=f.find('#lens-section'),toggle=f.find('#language-toggle');
+  const form=f.find('#biometry-form'),field=f.find('#field-OD-al'),details=f.find('.patient-details'),lens=f.find('#lens-section'),toggle=f.find('#language-toggle');
+  const left=f.find('#field-OS-al');
+  assert.match(f.find('.core-fields thead').textContent,/OD.*右眼.*OS.*左眼/s);
   details.open=true;lens.open=true;
   field.value='23.456';field.focus();field.setSelectionRange(2,4);
   const before=await f.session.read(),libraryBefore=await f.store.read();
   f.click('#language-toggle');await until(()=>f.calls.some(call=>call.type==='save-language'),'language preference saved');
   assert.equal(f.dom.window.document.documentElement.lang,'en');assert.equal(f.find('#tab-data').textContent.trim(),'Data');
-  assert.equal(f.find('#biometry-form'),form);assert.equal(f.find('#field-al'),field);assert.equal(f.find('#language-toggle'),toggle);
+  assert.equal(f.find('#biometry-form'),form);assert.equal(f.find('#field-OD-al'),field);assert.equal(f.find('#language-toggle'),toggle);
   assert.equal(f.find('.patient-details'),details);assert.equal(details.open,true);assert.equal(lens.open,true);
+  assert.equal(f.find('#field-OS-al'),left);
+  assert.match(f.find('.core-fields thead').textContent,/OD.*Right.*OS.*Left/s);
   assert.equal(field.value,'23.456');assert.equal(f.dom.window.document.activeElement,field);assert.equal(field.selectionStart,2);assert.equal(field.selectionEnd,4);
   assert.equal(f.find('#case-name').textContent,'資料');
-  assert.equal(f.find('#patient-picker').selectedOptions[0].textContent,'資料');
+  assert.equal(f.find('.active-identity').textContent,'資料');
   assert.deepEqual(f.calls.filter(call=>call.type==='save-language'),[{type:'save-language',value:'en'}]);
   assert.deepEqual(writes(f),[]);assert.deepEqual(await f.session.read(),before);assert.deepEqual(await f.store.read(),libraryBefore);
   f.click('#language-toggle');
-  assert.equal(f.find('#tab-data').textContent.trim(),'資料');assert.equal(f.find('#field-al'),field);assert.equal(field.value,'23.456');
+  assert.equal(f.find('#tab-data').textContent.trim(),'資料');assert.equal(f.find('#field-OD-al'),field);assert.equal(field.value,'23.456');
 });
 
 test('empty case fallback translates while an identity matching a UI key stays verbatim after live updates',async t=>{

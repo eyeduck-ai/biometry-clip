@@ -6,19 +6,72 @@ const lvcChoices=[
   ['hyperopic','遠視','遠視 LASIK / PRK'],
   ['rk','RK','Radial keratotomy（放射狀角膜切開術）'],
 ];
-const choice=(attribute,value,label,pressed,title=label,content=esc(label))=>`<button type="button" class="choice-button" ${attribute}="${esc(value)}" aria-pressed="${pressed}" aria-label="${esc(title)}" title="${esc(title)}">${content}</button>`;
+const sides=['OD','OS'];
+const choice=(side,attribute,value,label,pressed,title)=>`<button type="button" class="choice-button" data-side="${side}" ${attribute}="${esc(value)}" aria-pressed="${pressed}" aria-label="${esc(title)}" title="${esc(title)}">${esc(label)}</button>`;
 
-/** Presentation only: controls emit deliberate choices; rendering never edits data. */
-export function eyeStateMarkup({eye='OD',values={},counts={OD:0,OS:0}}={}){
-  if(!['OD','OS'].includes(eye))throw new Error('請先選擇 OD 或 OS。');
+// Older cases stored keratoconus as LVC. A more recent explicit false is authoritative.
+function readModes(values){
   const data=values||{};
-  // Older cases encoded keratoconus in lvcType. It is shown independently;
-  // an explicit newer boolean remains authoritative, including false.
   const keratoconus=data.keratoconus===true||(data.keratoconus==null&&data.lvcType==='keratoconus');
   const lvc=!data.lvcType||['none','keratoconus'].includes(data.lvcType)?'none':lvcChoices.some(([key])=>key===data.lvcType)?data.lvcType:'unknown';
-  return `<section class="eye-state-panel" aria-label="眼別與狀態">
-    <div class="state-row state-eye-row"><span class="state-label" id="eye-choice-label">${icon('eye',13)}眼別</span><div class="choice-group eye-choices" role="tablist" aria-labelledby="eye-choice-label">${['OD','OS'].map(value=>`<button type="button" class="choice-button" role="tab" id="eye-tab-${value}" data-eye="${value}" aria-controls="biometry-form" aria-selected="${eye===value}" tabindex="${eye===value?'0':'-1'}" aria-label="${value} ${value==='OD'?'右眼':'左眼'}" title="${value} ${value==='OD'?'右眼':'左眼'}"><strong>${value}</strong><small data-count="${value}" title="已填測量欄位數" aria-hidden="true">${esc(counts?.[value]??0)}</small></button>`).join('')}</div></div>
-    <div class="state-row state-mode-row"><span class="state-label" id="mode-choice-label">模式</span><div class="choice-group mode-choices" role="group" aria-labelledby="mode-choice-label">${choice('data-mode','toric','Toric',data.toric===true,'Toric 散光型水晶體')}${choice('data-mode','keratoconus','KC',keratoconus,'Keratoconus 圓錐角膜')}</div></div>
-    <div class="state-row state-lvc-row"><span class="state-label" id="lvc-choice-label">LVC</span><div class="choice-group lvc-choices" role="group" aria-labelledby="lvc-choice-label">${lvcChoices.map(([value,label,title])=>choice('data-lvc',value,label,lvc===value,title)).join('')}</div></div>${lvc==='unknown'?'<p class="lvc-source-note">來源未註明 LVC 類型，請選擇。</p>':''}
-  </section>`;
+  return {toric:data.toric===true,keratoconus,lvc};
+}
+
+function modeSummary(modes){
+  const active=sides.map(side=>{
+    const {toric,keratoconus,lvc}=modes[side];
+    const labels=[toric&&'Toric',keratoconus&&'KC',
+      lvc==='unknown'?'LVC 待確認':lvc!=='none'&&lvcChoices.find(([key])=>key===lvc)[1]].filter(Boolean);
+    return labels.length?`<span data-side="${side}">${side} ${labels.map(label=>`<span>${label}</span>`).join(' · ')}</span>`:'';
+  }).join('');
+  return `<span>Toric / KC / LVC</span><span class="eye-mode-summary${active?' has-mode':''}">${active||'設定'}</span>${icon('chevron',12)}`;
+}
+
+const unknownNote=side=>`<p class="lvc-source-note" data-side="${side}">來源未註明 LVC 類型，請選擇。</p>`;
+const readEyes=eyes=>({OD:readModes(eyes?.OD),OS:readModes(eyes?.OS)});
+
+// Remote edits can change either eye without rerendering the active numeric input.
+export function syncEyeOptions(root,eyes){
+  const options=root.querySelector('.eye-options');
+  if(!options)return;
+  const modes=readEyes(eyes);
+  options.querySelector('summary').innerHTML=modeSummary(modes);
+  for(const side of sides){
+    const group=options.querySelector(`.eye-settings[data-side="${side}"]`);
+    const values=modes[side];
+    for(const button of group.querySelectorAll('[data-mode]'))button.setAttribute('aria-pressed',String(values[button.dataset.mode]));
+    for(const button of group.querySelectorAll('[data-lvc]'))button.setAttribute('aria-pressed',String(button.dataset.lvc===values.lvc));
+    const note=group.querySelector('.lvc-source-note');
+    if(values.lvc==='unknown'&&!note){
+      group.insertAdjacentHTML('beforeend',unknownNote(side));
+      options.open=true;
+    }else if(values.lvc!=='unknown')note?.remove();
+  }
+}
+
+function eyeSettings(side,{toric,keratoconus,lvc}){
+  const label=`eye-settings-${side}`;
+  return `<div class="eye-settings" data-side="${side}" role="group" aria-labelledby="${label}">
+    <strong id="${label}">${side} <span>${side==='OD'?'右眼':'左眼'}</span></strong>
+    <div class="choice-group mode-choices" role="group" aria-labelledby="${label} ${label}-mode">
+      <span class="sr-only" id="${label}-mode">模式</span>
+      ${choice(side,'data-mode','toric','Toric',toric,'Toric 散光型水晶體')}
+      ${choice(side,'data-mode','keratoconus','KC',keratoconus,'Keratoconus 圓錐角膜')}
+    </div>
+    <div class="choice-group lvc-choices" role="group" aria-labelledby="${label} ${label}-lvc">
+      <span class="sr-only" id="${label}-lvc">LVC</span>
+      ${lvcChoices.map(([value,text,title])=>choice(side,'data-lvc',value,text,lvc===value,title)).join('')}
+    </div>
+    ${lvc==='unknown'?unknownNote(side):''}
+  </div>`;
+}
+
+/** Presentation only: controls emit deliberate choices; rendering never edits data. */
+export function eyeStateMarkup({eyes,open=false}={}){
+  const modes=readEyes(eyes);
+  const expanded=open||sides.some(side=>modes[side].lvc==='unknown');
+  return `<details class="eye-options eye-state-panel"${expanded?' open':''}>
+    <summary>${modeSummary(modes)}</summary>
+    <div class="eye-settings-grid">${sides.map(side=>eyeSettings(side,modes[side])).join('')}</div>
+  </details>`;
 }

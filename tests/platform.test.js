@@ -26,7 +26,7 @@ async function mockedPlatform(t, overrides = {}) {
       local: { get: async key => { calls.push(['local.get', key]); return structuredClone(localValues); }, set: async value => { calls.push(['local.set', value]);const old=structuredClone(localValues);Object.assign(localValues,structuredClone(value));const changes=Object.fromEntries(Object.entries(value).map(([key,newValue])=>[key,{oldValue:old[key],newValue:structuredClone(newValue)}]));for(const fn of listeners)fn(changes,'local'); },setAccessLevel:async value=>calls.push(['local.access',value]) },
       onChanged:{addListener:fn=>listeners.add(fn),removeListener:fn=>listeners.delete(fn)},
     },
-    tabs: { get: async id => ({ id,active:true,windowId:7,url: 'https://calc.apacrs.org/barrett_universal2105/' }), query: async () => [], create: async arg => { calls.push(['tabs.create', arg]); return { id: 42, ...arg }; },captureVisibleTab: async (...args) => { calls.push(['capture', ...args]); return 'data:image/png;base64,TEST'; },sendMessage:async(...args)=>{calls.push(['tab.message',...args]);return {ok:true};},onActivated:event(),onUpdated:event(),onRemoved:event() },
+    tabs: { get: async id => ({ id,active:true,windowId:7,url: 'https://calc.apacrs.org/barrett_universal2105/' }), query: async () => [], create: async arg => { calls.push(['tabs.create', arg]); return { id: 42, ...arg }; },sendMessage:async(...args)=>{calls.push(['tab.message',...args]);return {ok:true};},onActivated:event(),onUpdated:event(),onRemoved:event() },
     scripting: { executeScript: async arg => { calls.push(['execute', arg]); return [{ frameId: 0, result: { siteId: 'barrett-universal', rows: [{ key: 'al', status: 'ready', value: '24' }] } }]; } },
     permissions: { request: async arg => { calls.push(['permission', arg]); return true; } },
     ...overrides,
@@ -246,21 +246,19 @@ test('loading timeout and closed tabs release listeners and leave a clear retry 
   await assert.rejects(opened,/已關閉/);assert.equal(chrome.tabs.onRemoved.size,0);assert.ok(!calls.some(call=>call[0]==='execute'));
 });
 
-test('screenshots hide and restore the overlay and use the target window', async t=>{
-  const {api,calls}=await mockedPlatform(t);assert.equal(await api.captureTab(42),'data:image/png;base64,TEST');
-  assert.deepEqual(calls.filter(call=>call[0]==='tab.message').map(call=>call[2].type),['biometry:hide-floating','biometry:restore-floating']);
-  assert.deepEqual(calls.find(call=>call[0]==='capture').slice(1),[7,{format:'png'}]);
-});
-
-test('a failed screenshot still restores the existing overlay', async t=>{
-  const {api,chrome,calls}=await mockedPlatform(t);chrome.tabs.captureVisibleTab=async()=>{throw new Error('permission');};
-  await assert.rejects(api.captureTab(42),/擴充功能圖示/);
-  assert.equal(calls.filter(call=>call[0]==='tab.message').at(-1)[2].type,'biometry:restore-floating');
-});
-
-test('inactive targets cannot accidentally capture a different active tab', async t=>{
-  const {api,chrome,calls}=await mockedPlatform(t);chrome.tabs.get=async id=>({id,active:false,url:'https://iolsolver.com/regular'});
-  await assert.rejects(api.captureTab(42),/先切換/);assert.ok(!calls.some(call=>call[0]==='capture'));
+test('automatic formula result capture syncs through session storage without controlling a tab',async t=>{
+  const {api,chrome,calls}=await mockedPlatform(t);
+  const changes=[],stop=api.subscribeCapture(enabled=>changes.push(enabled));
+  assert.equal(await api.captureEnabled(),false);
+  await api.setCaptureEnabled(true);
+  assert.equal(await api.captureEnabled(),true);
+  await chrome.storage.local.set({biometryCaptureAfterPaste:false});
+  assert.deepEqual(changes,[true]);
+  stop();
+  await api.setCaptureEnabled(false);
+  assert.equal(await api.captureEnabled(),false);
+  assert.deepEqual(changes,[true]);
+  assert.ok(!calls.some(([name])=>name==='tab.message'||name==='execute'));
 });
 
 test('tab-change subscriptions are removed when a floating UI is disposed', async t=>{

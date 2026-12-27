@@ -8,12 +8,12 @@ import {JSDOM} from 'jsdom';
 const source=await readFile(new URL('../src/i18n.js',import.meta.url),'utf8');
 let instance=0;
 async function engine(){
-  const body=source.replace(/^import\s+\{[^\n]+\}\s+from\s+['"]\.\/locales\/en-(?:core|secondary|help|parser|results-ui)\.js['"];?\r?$/gm,'');
+  const body=source.replace(/^import\s+\{[^\n]+\}\s+from\s+['"]\.\/locales\/en-(?:core|secondary|help|parser|results-ui|comparison|workflow)\.js['"];?\r?$/gm,'');
   const fixtures=`
     const coreMessages={"資料":"Data","儲存":"Save","請稍候":"Please wait","姓名":"Name","選擇病人":"Select patient","選擇測量":"Select measurement","測量":"Measurement","圖片":"Image"};
     const secondaryMessages={"資料":"Incorrect duplicate","匯入":"Import"};
     const coreRules=[[/^已選 (\\d+) 頁$/,(_,count)=>count+' pages selected'],[/完成/g,'Done']];
-    const helpMessages={},helpRules=[],parserMessages={},parserRules=[],resultsMessages={},resultsRules=[];
+    const helpMessages={},helpRules=[],parserMessages={},parserRules=[],resultsMessages={},resultsRules=[],comparisonEnglish={},workflowEnglish={};
     const secondaryRules=[{pattern:/^共 (\\d+) 筆$/,replacement:'$1 records'}];
   `;
   return import(`data:text/javascript;base64,${Buffer.from(fixtures+body+`\n// instance ${instance++}`).toString('base64')}`);
@@ -86,7 +86,7 @@ test('in-place language switching preserves patient data, controls, focus and so
 
 test('source option names and explicitly protected attributes remain verbatim',async()=>{
   const i18n=await engine();
-  const ids=['patient-picker','measurement-picker','lens-picker','lens-source-picker','target-tab'];
+  const ids=['patient-picker','measurement-picker','lens-picker-OD','lens-picker-OS','lens-source-picker-OD','lens-source-picker-OS','target-tab'];
   const dom=documentFor(`<main>${ids.map(id=>`<select id="${id}"><option value="">選擇病人</option><option value="source-key" title="資料">資料</option></select>`).join('')}
     <select id="preference"><option value="save">儲存</option></select>
     <label id="source" data-i18n-skip-attrs="title aria-label" title="資料" aria-label="資料">儲存</label>

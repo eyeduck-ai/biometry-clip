@@ -1,0 +1,42 @@
+.eye-options > summary {
+  display: flex;
+  cursor: pointer;
+  align-items: center;
+  gap: 7px;
+  min-height: 33px;
+  padding: 4px 0;
+  color: #535b63;
+  font-size: 12px;
+}
+.eye-options > summary:hover { color: #171b20; }
+.eye-options > summary > :first-child, .eye-options > summary svg { flex: none; }
+.eye-options[open] > summary svg { transform: rotate(90deg); }
+.eye-mode-summary { margin-left: auto; text-align: end; }
+.eye-mode-summary.has-mode { font-weight: 600; color: #262a2f; line-height: 1.5; }
+.eye-mode-summary > span { display: block; }
+.eye-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 258px), 1fr));
+  gap: 10px;
+  padding: 3px 0 10px;
+}
+.eye-settings {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+  gap: 4px 7px;
+}
+.eye-settings > strong {
+  grid-row: span 2;
+  align-self: center;
+  color: #363a40;
+  font-size: 13px;
+  text-align: center;
+}
+.eye-settings > strong span { display: block; color: #555c63; font-size: 11px; font-weight: 500; }
+.eye-options .eye-settings .choice-group { flex-wrap: wrap; }
+.eye-settings .choice-button { flex: 1 0 auto; }
+.eye-settings .lvc-source-note { grid-column: 2; color: #7b501d; }
+.embedded .eye-options > summary { font-size: 11px; min-height: 29px; }
+@media (pointer: coarse) {
+  .eye-options > summary, .embedded .eye-options > summary { min-height: 36px; }
+}

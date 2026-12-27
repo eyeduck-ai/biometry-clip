@@ -1,0 +1,47 @@
+#lens-section [hidden] { display: none; }
+#lens-section > summary > :is(span:first-child, svg) { flex: none; }
+
+/* Expand to reveal the full identity even if a long model name was clipped. */
+#lens-section .lens-choices {
+  display: grid;
+  min-width: 0;
+  margin-left: auto;
+}
+.lens-choice {
+  display: grid;
+  grid-template-columns: 2em minmax(0, 1fr);
+  color: #414851;
+}
+#lens-section:not([open]) .lens-choice > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#lens-section[open] .lens-choice > span { overflow-wrap: anywhere; }
+
+#lens-section > .field { margin-bottom: 6px; }
+.lens-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 215px), 1fr));
+  gap: 8px 14px;
+  padding-bottom: 12px;
+}
+.lens-eye {
+  min-width: 0;
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  border-top: 1px solid var(--line);
+}
+.lens-eye-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 26px;
+  color: #414851;
+  font-size: 11px;
+}
+.lens-eye select {
+  min-width: 0;
+  text-overflow: ellipsis;
+}

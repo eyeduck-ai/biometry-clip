@@ -1,10 +1,12 @@
-import {cleanResultInputs, createResultRun, encodeResultChoices, resultAssociation} from './result-model.js';
+import {assessPastedResult, cleanResultInputs, createResultRun, encodeResultChoices, pastedResultInputs,
+  remapResultImport, resultAssociation} from './result-model.js';
 import {createResultStore} from './result-store.js';
 import {matchResultSite, sameResultPage, sameResultSiteOrigin} from './result-sites.js';
 import {isTrustedPanelSender} from './session-store.js';
 
 const prefix = 'biometry:results:';
 const keyFor = tabId => `biometryResultWatch:${tabId}`;
+const importLinksKey = 'biometryResultImportLinks';
 const validTabId = value => Number.isSafeInteger(value) && value >= 0;
 const bounded = value => typeof value === 'string' && value.length <= 100;
 const sizeLimit = 1_500_000;
@@ -20,7 +22,7 @@ async function signature(groups) {
   return Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, '0')).join('');
 }
 
-export function createResultService(chrome, {readSession, readLibrary, history = createResultStore(),
+export function createResultService(chrome, {readSession, readLibrary, readImports, history = createResultStore(),
   newId = () => crypto.randomUUID(), now = () => new Date().toISOString()} = {}) {
   const inFlight = new Map();
   const sessionStorage = chrome.storage.session;
@@ -60,13 +62,61 @@ export function createResultService(chrome, {readSession, readLibrary, history =
     }
     return current;
   }
-  async function currentSelection() {
-    const session = await readSession();
-    return {caseToken: session.caseToken, revision: session.revision, selection: session.selection || null};
+  function sessionContext(session) {
+    const selection = session.importId ? {importId: session.importId} : session.selection ?
+      {patientId: session.selection.patientId, measurementId: session.selection.measurementId} : null;
+    return {caseToken: session.caseToken, revision: session.revision, selection};
+  }
+  async function currentSelection() { return sessionContext(await readSession()); }
+  async function importLinks() {
+    return new Map((await sessionStorage.get(importLinksKey))[importLinksKey] || []);
+  }
+  // A session-scoped alias also resolves a paste finishing after archive and
+  // result tabs inherited from a watcher that predates the archive.
+  async function remapImports(ids, destination) {
+    if (!ids?.length) return;
+    return serialize('history', async () => {
+      try {
+        const links = await importLinks(), changes = new Map();
+        for (const [i, id] of ids.entries()) {
+          const patientId = destination?.patientId, measurementId = destination?.measurementIds?.[i];
+          if (!bounded(id) || !id || (destination && !(bounded(patientId) && patientId && bounded(measurementId) && measurementId))) {
+            throw new Error('Invalid import reference.');
+          }
+          const target = destination ? {patientId, measurementId} : null;
+          changes.set(id, target);
+          links.set(id, target);
+        }
+        await sessionStorage.set({[importLinksKey]: [...links]});
+        await history.remapImports(changes);
+      } catch {
+        throw errorWith('RESULT_REMAP', '暫存已處理，但計算紀錄關聯未更新，請至結果頁重新核對。');
+      } finally { announce(); }
+    });
+  }
+  async function resultProjection() {
+    const links = await importLinks();
+    const active = readImports ? new Set((await readImports()).map(item => item.id)) : null;
+    return run => {
+      const id = run.association?.importId;
+      if (!id) return run;
+      if (links.has(id)) return remapResultImport(run, links);
+      // Expired session references are unlinked before filtering, paging and
+      // export. Never infer a match from patient text or the current draft.
+      if (active && !active.has(id)) return {...run, association: resultAssociation(null)};
+      return run;
+    };
   }
   async function selectionForWatch(watch) {
+    if (watch.context.pastedForm) return watch.context.selection;
     const current = await currentSelection();
-    return current.caseToken === watch.context.caseToken ? watch.context.selection : null;
+    const selection = watch.context.selection;
+    if (current.caseToken === watch.context.caseToken) return selection;
+    if (selection?.importId) {
+      const saved = (await importLinks()).get(selection.importId);
+      if (saved && saved.patientId === current.selection?.patientId && saved.measurementId === current.selection.measurementId) return saved;
+    }
+    return null;
   }
   function announce() {
     Promise.resolve(chrome.runtime.sendMessage?.({type: `${prefix}changed`})).catch(() => {});
@@ -74,8 +124,9 @@ export function createResultService(chrome, {readSession, readLibrary, history =
   function watchStatus(watch, siteId = watch?.siteId) {
     return {watching: Boolean(watch && watch.siteId === siteId), lastSavedAt: watch?.lastSavedAt || ''};
   }
-  async function startWatcher(tabId, watch, captureExisting) {
+  async function startWatcher(tabId, watch, captureExisting, expectedDocumentId) {
     const documentId = await attach(tabId);
+    if (expectedDocumentId && documentId !== expectedDocumentId) throw errorWith('RESULT_DOCUMENT', '網站頁面已變更，請重新擷取。');
     if (captureExisting && watch.documentId === documentId) return watch;
     const response = await probe(tabId, documentId, 'watch', {
       nonce: watch.nonce, siteId: watch.siteId, captureExisting,
@@ -87,7 +138,8 @@ export function createResultService(chrome, {readSession, readLibrary, history =
     const next = {...watch, documentId};
     if (!captureExisting) {
       next.lastResultKey = '';
-      next.initialForm = response.sample.observedForm;
+      const form = response.sample.observedForm;
+      next.initialForm = {OD: cleanResultInputs(form?.OD), OS: cleanResultInputs(form?.OS)};
     }
     await saveWatch(tabId, next);
     return next;
@@ -101,11 +153,48 @@ export function createResultService(chrome, {readSession, readLibrary, history =
       return watchStatus(null);
     }
     const context = await currentSelection();
-    const watch = await startWatcher(tabId, {siteId: current.site.id, nonce: newId(), context}, false);
+    const watch = await startWatcher(tabId, {siteId: current.site.id, nonce: newId(), context, manual: true}, false);
     return watchStatus(watch);
   }
-  async function persist(sample, current, trigger, selection, {watch, documentId} = {}) {
+  function beforePaste(tabId) {
+    return serialize(tabId, async () => {
+      const watch = await readWatch(tabId);
+      if (!watch) return watchStatus(null);
+      if (watch.manual === false) {
+        await clearWatch(tabId);
+        await probe(tabId, watch.documentId, 'stop').catch(() => {});
+        return watchStatus(null);
+      }
+      // Keep an explicit tab watch running but detach old inputs and identity
+      // before the first field can change, even if this paste later fails.
+      const {initialForm, formBefore, ...rest} = watch;
+      await saveWatch(tabId, {...rest, manual: true, context: {selection: null}});
+      return watchStatus(watch);
+    });
+  }
+  function watchAfterPaste({tabId, session, eye, siteId, rows, documentId, manual = false}) {
+    const pastedForm = pastedResultInputs(rows, eye);
+    const context = {...sessionContext(session), eye, pastedForm};
+    return serialize(tabId, async () => {
+      const earlier = await readWatch(tabId);
+      if (manual && earlier?.siteId !== siteId) return watchStatus(null);
+      if (!Object.values(pastedForm).some(fields => Object.keys(fields).length)) return watchStatus(earlier);
+      const current = await tabContext(tabId);
+      if (current.site.id !== siteId) throw errorWith('RESULT_SITE', '計算網站已切換，請重新啟用自動擷取。');
+      const next = await startWatcher(tabId, {siteId, nonce: newId(), context, manual}, false, documentId);
+      return watchStatus(next);
+    });
+  }
+  function persist(...args) {
+    // Order association updates across all tabs with the IDB transaction.
+    return serialize('history', () => persistRun(...args));
+  }
+  async function persistRun(sample, current, trigger, selection, {watch, documentId} = {}) {
     const capturedAt = now();
+    if (selection?.importId) {
+      const links = await importLinks();
+      if (links.has(selection.importId)) selection = links.get(selection.importId);
+    }
     const run = createResultRun({
       sample, site: current.site, pageUrl: current.tab.url, trigger, selection,
       id: newId(), now: capturedAt, adapterVersion,
@@ -120,6 +209,11 @@ export function createResultService(chrome, {readSession, readLibrary, history =
     const triggerAge = Date.parse(capturedAt) - Date.parse(watch?.formBefore?.observedAt);
     if (triggerAge >= 0 && triggerAge < 120_000) {
       run.preCalculationForm = watch.formBefore;
+    }
+    if (watch?.context.pastedForm) {
+      run.pastedForm = watch.context.pastedForm;
+      run.pastedEye = watch.context.eye;
+      run.association = assessPastedResult(run, watch.context);
     }
     if (new TextEncoder().encode(JSON.stringify(run)).byteLength > sizeLimit) {
       throw errorWith('RESULT_TOO_LARGE', '這次計算結果超過可儲存的大小。');
@@ -139,10 +233,12 @@ export function createResultService(chrome, {readSession, readLibrary, history =
     const response = await probe(tabId, documentId, 'read');
     const current = await checkedSample(tabId, expected, response?.sample);
     const after = await currentSelection();
-    const selection = after.caseToken === before.caseToken ? before.selection : null;
-    const watch = await readWatch(tabId);
+    const active = await readWatch(tabId);
+    const watch = active?.siteId === current.site.id ? active : null;
+    const selection = watch ? await selectionForWatch(watch) :
+      after.caseToken === before.caseToken ? before.selection : null;
     return persist(response.sample, current, 'manual', selection, {
-      watch: watch?.siteId === current.site.id ? watch : null, documentId,
+      watch, documentId,
     });
   }
   async function observe(message, sender, inputOnly = false) {
@@ -194,9 +290,15 @@ export function createResultService(chrome, {readSession, readLibrary, history =
       throw errorWith('RESULT_SELECTION', '病人或測量已變更，請重新確認關聯。');
     }
     const linked = current.selection;
-    const known = linked && (await readLibrary()).patients.find(patient => patient.id === linked.patientId);
-    if (!known || (linked.measurementId && !known.measurements.some(item => item.id === linked.measurementId))) {
-      throw errorWith('RESULT_SELECTION', '請先在病人分頁選擇要關聯的病人或測量。');
+    const known = linked?.patientId && (await readLibrary()).patients.find(patient => patient.id === linked.patientId);
+    const valid = linked?.importId ? readImports && (await readImports()).some(item => item.id === linked.importId) :
+      known && (!linked.measurementId || known.measurements.some(item => item.id === linked.measurementId));
+    if (!valid) {
+      throw errorWith('RESULT_SELECTION', '請先在管理分頁選擇要關聯的病人或測量。');
+    }
+    const latest = await currentSelection();
+    if (latest.caseToken !== current.caseToken || latest.revision !== current.revision) {
+      throw errorWith('RESULT_SELECTION', '病人或測量已變更，請重新確認關聯。');
     }
     const run = await history.update(message.id, existing => ({...existing, association: resultAssociation(linked, 'confirmed')}));
     announce();
@@ -225,12 +327,13 @@ export function createResultService(chrome, {readSession, readLibrary, history =
       const cursor = Array.isArray(message.cursor) && message.cursor.length === 2 && message.cursor.every(bounded)
         ? message.cursor : null;
       const filter = message.filter || {};
-      return history.list({cursor, pageSize: message.pageSize, filter: Object.fromEntries(
-        ['siteId', 'patientId', 'eye'].filter(key => bounded(filter[key])).map(key => [key, filter[key]]),
-      )});
+      return serialize('history', async () => history.list({cursor, pageSize: message.pageSize, project: await resultProjection(),
+        filter: Object.fromEntries(['siteId', 'patientId', 'measurementId', 'importId', 'status', 'eye']
+          .filter(key => bounded(filter[key])).map(key => [key, filter[key]])),
+      }));
     }
     if (!bounded(message.id) || !message.id) throw errorWith('RESULT_ID', '找不到指定的計算紀錄。');
-    if (action === 'confirm-association') return confirmAssociation(message);
+    if (action === 'confirm-association') return serialize('history', () => confirmAssociation(message));
     if (action === 'unlink') {
       const run = await history.update(message.id, item => ({...item, association: resultAssociation(null)}));
       announce();
@@ -239,11 +342,12 @@ export function createResultService(chrome, {readSession, readLibrary, history =
     if (action === 'choices') {
       const run = await history.update(message.id, item => ({...item, choices: encodeResultChoices(item, message.choices)}));
       announce();
-      return run;
+      return (await resultProjection())(run);
     }
     if (action === 'remove') {await history.remove(message.id); announce(); return true;}
     throw errorWith('RESULT_OPERATION', '不支援的計算紀錄操作。');
   }
   return {handles: type => typeof type === 'string' && type.startsWith(prefix) && type !== `${prefix}changed`,
-    request, reconnect, removed: tabId => serialize(tabId, () => clearWatch(tabId)).catch(() => {})};
+    request, reconnect, beforePaste, watchAfterPaste, remapImports,
+    removed: tabId => serialize(tabId, () => clearWatch(tabId)).catch(() => {})};
 }

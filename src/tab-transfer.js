@@ -1,7 +1,7 @@
 import {LENS_DEFINITIONS,mergeLensCatalog,planLensSelections} from './lens-registry.js';
 import {lensTransferBridge,createLensTransfer} from './lens-transfer.js';
 import {matchSite} from './sites.js';
-import {siteBridge} from './bridge.js';
+import {bridgeArguments,siteBridge} from './bridge.js';
 import {cleanCase,emptyCase} from './model.js';
 import {waitForSupportedTab} from './tab-ready.js';
 import {applyTransferDefaults} from './transfer-defaults.js';
@@ -10,7 +10,7 @@ const failure=(code,message)=>Object.assign(new Error(message),{code});
 const sameValues=(left,right)=>{const a=cleanCase(left),b=cleanCase(right);return JSON.stringify(a.patient)===JSON.stringify(b.patient)&&JSON.stringify(a.eyes)===JSON.stringify(b.eyes);};
 
 /** Runs in the service worker, so ASP.NET postbacks cannot interrupt a fill. */
-export function createTabTransfer(chromeApi,{readSession,readLensCatalog=async()=>undefined,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)),now=()=>Date.now()}={}) {
+export function createTabTransfer(chromeApi,{readSession,results,readLensCatalog=async()=>undefined,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)),now=()=>Date.now()}={}) {
   const locks=new Set();
   async function checkedTab(tabId,expectedSiteId) {
     const id=Number(tabId);if(!Number.isSafeInteger(id)||id<0)throw failure('INVALID_TAB','無效的計算網站分頁。');
@@ -20,8 +20,7 @@ export function createTabTransfer(chromeApi,{readSession,readLensCatalog=async()
   }
   async function run(tabId,action,data,options={},expectedSiteId) {
     const {tab,profile}=await checkedTab(tabId,expectedSiteId);
-    const {report,...calculatorData}=data;
-    const results=await chromeApi.scripting.executeScript({target:{tabId:tab.id,frameIds:[0]},func:siteBridge,args:[action,profile,calculatorData,options]});
+    const results=await chromeApi.scripting.executeScript({target:{tabId:tab.id,frameIds:[0]},func:siteBridge,args:bridgeArguments(action,profile,data,options)});
     const frame=results.find(item=>item.frameId===0&&item.result);
     if(!frame)throw failure('FORM_UNAVAILABLE','計算表單尚未就緒。');
     if(frame.result.error)throw failure('FORM_REJECTED',frame.result.error);
@@ -185,7 +184,7 @@ export function createTabTransfer(chromeApi,{readSession,readLensCatalog=async()
     const controls=outcomes.map(item=>item.manualReason?{...item,status:'manual',reason:item.manualReason}:item);
     return {...current,eyeReset,modePreparation:{status:eyeReset?'eye-reset':controls.some(item=>item.status==='manual')?'manual':controls.length?'ready':'unsupported',controls},navigated};
   }
-  async function quickFill(tabId,data,options={}) {
+  async function quickFill(tabId,data,{autoCapture,...options}={}) {
     const id=Number(tabId);if(locks.has(id))throw failure('TRANSFER_BUSY','此分頁正在貼上資料，請稍候。');
     locks.add(id);
     let prepared;
@@ -194,8 +193,12 @@ export function createTabTransfer(chromeApi,{readSession,readLensCatalog=async()
       const guard=async()=>{
         const session=await readSession();
         if(session.caseToken!==caseToken||session.revision!==revision||!sameValues(session.data,savedSource))throw failure('CASE_CHANGED','工作副本已變更，已停止貼上；請重新按貼上。');
+        return session;
       };
-      await guard();
+      const session=await guard();
+      // Detach a previous patient's watch before any eye or mode change.
+      const manual=results&&(await results.beforePaste(id)).watching;
+      if(results)await guard();
       prepared=await prepareEye(id,options);
       await guard();
       const source=applyTransferDefaults(savedSource,options.transferDefaults,prepared.profile);
@@ -272,6 +275,14 @@ export function createTabTransfer(chromeApi,{readSession,readLensCatalog=async()
       if(!ready.length)throw failure('NO_MATCHED_FIELDS','尚無可貼上的欄位；請確認原網站模式及面板資料。');
       await guard();
       const result=await run(id,'apply',source,{...writeOptions,expected:ready,expectedFrameUrl:plan.url},prepared.siteId);
+      // Keep the tab lock until the watcher has bound to the exact pasted exam.
+      // A failed watch must never turn a completed paste into a retry.
+      if(results&&(autoCapture===true||manual)&&result.rows.some(row=>row.status==='filled')){
+        try{
+          const watch=await results.watchAfterPaste({tabId:id,session,eye:options.eye||source.activeEye,siteId:result.siteId,rows:result.rows,manual,documentId:result.documentId});
+          result.captureStarted=watch.watching===true;
+        }catch{result.captureStarted=false;}
+      }
       const warnings=[...(result.warnings||[]),...(lensPreparation.warnings||[])];
       if(display.displayPreference.status==='manual')warnings.push(display.displayPreference.reason);
       if(inputUnitPreparation?.status==='manual'&&inputUnitPreparation.reason)warnings.push(inputUnitPreparation.reason);

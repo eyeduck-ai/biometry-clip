@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import {JSDOM} from 'jsdom';
 import {readEscrsDgsResults} from '../src/result-adapters/escrs-dgs.js';
 import {normalizeResultGroups} from '../src/result-model.js';
+import {automaticPairs} from '../src/exam-results.js';
 
 const original=readFileSync(new URL('./fixtures/result-escrs-dgs/escrs-regular-live.html',import.meta.url),'utf8');
 function capture(html=original,url='https://iolcalculator.escrs.org/') {
@@ -39,6 +40,74 @@ test('ESCRS is-target belongs to its formula cell rather than every result at th
   assert.equal(kane.rows.find(row=>row.iolPower==='+21.50').highlighted,undefined);
   assert.equal(kane.rows.find(row=>row.iolPower==='+21.00').highlighted,true);
   assert.ok(groups.every(group=>group.rows.every(row=>row.siteSelected===undefined)));
+});
+
+test('ESCRS preserves the highlighted IOL power and postoperative SE together through normalization',()=>{
+  const groups=normalizeResultGroups(capture());
+  const pairs=groups.map(group=>{
+    assert.equal(group.manufacturer,'Alcon');
+    assert.equal(group.lensModel,'AcrySof SN60WF');
+    const marked=group.rows.filter(row=>row.highlighted);
+    assert.equal(marked.length,1);
+    return [group.eye,group.formula,marked[0].iolPower,marked[0].predictedRefraction];
+  });
+  assert.deepEqual(pairs,[
+    ['OD','Cooke K6','+21.00',undefined],['OD','EVO','+21.00','+0.06'],
+    ['OD','Hill-RBF','+21.50','-0.13'],['OD','Hoffer®QST','+21.50','+0.04'],
+    ['OD','Kane','+21.00','+0.10'],['OD','Pearl DGS','+21.00','+0.02'],
+    ['OS','Cooke K6','+20.00','-0.36'],['OS','EVO','+20.00','-0.34'],
+    ['OS','Hill-RBF','+20.50','-0.59'],['OS','Hoffer®QST','+20.50','-0.51'],
+    ['OS','Kane','+20.50','-0.65'],['OS','Pearl DGS','+20.00','-0.35'],
+  ]);
+});
+
+test('ESCRS never assigns angular values to power, target or postoperative SE',()=>{
+  const groups=capture(original.replace('>+21.50<','>+21.50°<').replace('>0.00 D<','>0.00 deg<').replace('>+0.06<','>+0.06°<'));
+  const evo=groups.find(group=>group.eye==='OD' && group.formula==='EVO');
+  assert.equal(evo.targetRefraction,undefined);
+  assert.equal(evo.rows.some(row=>row.iolPower==='+21.50'),false);
+  const marked=evo.rows.find(row=>row.highlighted);
+  assert.equal(marked.iolPower,'+21.00');
+  assert.equal(marked.predictedRefraction,undefined);
+  assert.equal(marked.rawCells[1].value,'+0.06°');
+});
+
+test('incomplete ESCRS site marks stay in the source but only intact power and SE pairs are ranked',()=>{
+  const groups=normalizeResultGroups(capture(original.replace('>+21.50<','>invalid<').replace('>+0.06<','><')));
+  const marked=formula=>groups.find(group=>group.eye==='OD' && group.formula===formula).rows.find(row=>row.highlighted);
+  const hill=marked('Hill-RBF'),evo=marked('EVO');
+  assert.equal(hill.iolPower,undefined);
+  assert.equal(hill.predictedRefraction,'-0.13');
+  assert.equal(hill.rawCells[0].value,'invalid');
+  assert.equal(evo.iolPower,'+21.00');
+  assert.equal(evo.predictedRefraction,undefined);
+  const pairs=automaticPairs({groups});
+  for(const [formula,power,se] of [['Hill-RBF','+21.00','+0.22'],['Hoffer®QST','+22.00','-0.29'],['EVO','+20.50','+0.38']]){
+    const pair=pairs.find(item=>item.eye==='OD' && item.formula===formula);
+    assert.equal(pair.note,'缺少預測值，已略過');
+    assert.equal(pair.target,'0');
+    assert.equal(pair.row.iolPower,power);
+    assert.equal(pair.row.predictedRefraction,se);
+    assert.equal(pair.row.highlighted,undefined);
+  }
+  assert.equal(pairs.find(item=>item.eye==='OD' && item.formula==='Kane').row.predictedRefraction,'+0.10');
+  assert.equal(pairs.find(item=>item.eye==='OS' && item.formula==='EVO').row.iolPower,'+20.00');
+});
+
+test('an ESCRS mark with neither number readable excludes only its own formula in that eye',()=>{
+  const groups=normalizeResultGroups(capture(original.replace('>+21.50<','><').replace('>+0.04<','><')));
+  assert.equal(groups.length,11);
+  assert.equal(groups.some(group=>group.eye==='OD' && group.formula==='Hoffer®QST'),false);
+  assert.ok(groups.some(group=>group.eye==='OS' && group.formula==='Hoffer®QST'));
+  assert.equal(groups.find(group=>group.eye==='OD' && group.formula==='Hill-RBF').rows.find(row=>row.highlighted).predictedRefraction,'-0.13');
+});
+
+test('ESCRS cannot attribute a power and SE to a hidden formula or lens identity',()=>{
+  const groups=capture(original.replace('<strong>EVO</strong>','<strong hidden>EVO</strong>'));
+  assert.deepEqual([...new Set(groups.map(group=>group.eye))],['OS']);
+  const hidden=capture(original.replace('Alcon - AcrySof SN60WF','Alcon - <span aria-hidden="true">AcrySof SN60WF</span>'));
+  assert.equal(hidden.find(group=>group.eye==='OD').lensModel,'');
+  assert.equal(hidden.find(group=>group.eye==='OS').lensModel,'AcrySof SN60WF');
 });
 
 test('the malformed live Cooke -+0.00 is auditable raw text and never becomes numeric zero',()=>{

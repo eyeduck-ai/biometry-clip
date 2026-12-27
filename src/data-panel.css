@@ -1,0 +1,238 @@
+/* Keep the three actions on one line; the disclosures below span the panel. */
+.case-inputs {
+  --tool-height: 34px;
+  position: relative;
+  margin: 8px 0 2px;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 5px;
+}
+.case-inputs .data-import { width: 33.333%; }
+.case-inputs .data-import .button, .case-inputs .patient-details > summary, .case-inputs .field-visibility {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  width: 100%;
+  min-height: var(--tool-height);
+  margin: 0;
+  padding: 3px;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  color: #393e43;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.case-inputs .patient-details > summary, .case-inputs .field-visibility {
+  position: absolute;
+  top: 0;
+  width: 33.333%;
+}
+.case-inputs .patient-details > summary { left: 33.333%; }
+.case-inputs .field-visibility { right: 0; }
+.case-inputs .patient-details > summary > svg:last-child { display: none; }
+.case-inputs .file-options > .import-methods { top: calc(var(--tool-height) + 3px); left: 0; right: auto; }
+.case-inputs .data-import .button:hover, .case-inputs details[open] > summary,
+.case-inputs .patient-details > summary:hover, .case-inputs .field-visibility:hover { background: #eceeef; color: #24272a; }
+.case-inputs .patient-grid { padding-bottom: 3px; }
+.case-inputs .patient-grid:empty { display: none; }
+.case-inputs .field-visibility::before {
+  content: "";
+  width: 11px;
+  height: 11px;
+  border: 1px solid #899097;
+  border-radius: 3px;
+}
+.case-inputs .field-visibility[aria-pressed=true]::before {
+  background: #34373a;
+  border-color: #34373a;
+  box-shadow: inset 0 0 0 2px white;
+}
+
+/* Each row shares its label and unit. Keep the column names in view on long tables. */
+#biometry-form { container-type: inline-size; }
+.measurement-options { min-width: 0; }
+@container (min-width: 630px) {
+  .measurement-layout {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 24px;
+    align-items: start;
+    padding-block: 6px;
+  }
+  .measurement-options { padding-left: 20px; border-left: 1px solid var(--line); }
+  .measurement-options .eye-options > summary { min-height: 40px; }
+  .measurement-options .eye-settings-grid { grid-template-columns: 1fr; }
+}
+.measurement-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  margin-bottom: 8px;
+  font-size: 13px;
+  color: #363b40;
+}
+.measurement-table th, .measurement-table td { padding: 2px 0 2px 8px; }
+.measurement-table th:first-child { width: 32%; text-align: left; padding-left: 0; }
+.measurement-table thead {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: white;
+}
+.measurement-table thead th { height: 32px; font-weight: 650; text-align: center; }
+.measurement-table thead span, .measurement-table thead th:first-child { font-weight: 500; font-size: 12px; color: #545c63; }
+.measurement-table tbody th { font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
+.measurement-table tbody th > div { display: flex; gap: 3px; align-items: baseline; justify-content: space-between; }
+.measurement-table small { color: #636a70; font-size: 11px; font-weight: 400; flex: none; }
+.measurement-table em { font-style: normal; color: #954b28; padding-left: 2px; }
+.measurement-table tbody tr:not(:has(:required)) em { display: none; }
+.measurement-table input {
+  display: block;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 6px;
+  text-align: center;
+  font: 14px/1.2 Consolas, monospace;
+  color: #202429;
+  border-color: #cbd0d4;
+  scroll-margin-block: 34px 4px;
+}
+.measurement-table input:not([inputmode]) { font: 12px "Segoe UI", sans-serif; }
+.measurement-table input:required { border-color: #959da3; }
+.measurement-table input:focus { border-color: #373d43; box-shadow: 0 0 0 1px #373d43; }
+.measurement-table input[aria-invalid=true] { border-color: #ae7655; }
+.measurement-table input::placeholder { color: #8b939b; }
+.measurement-table tr:focus-within th { color: #141618; }
+.measurement-table tr:focus-within small { color: #34383c; }
+.measurement-table .kavg-row {
+  background: #f4f5f6;
+  color: #515960;
+}
+.measurement-table .kavg-row th { font-weight: 500; }
+.measurement-table .kavg-row output {
+  display: block;
+  text-align: center;
+  font: 13px/1.35 Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+
+.transfer-scope {
+  display: grid;
+  grid-template-columns: 75px minmax(0, 1fr);
+  align-items: center;
+  gap: 9px;
+}
+.transfer-line .transfer-scope > span {
+  color: #555c63;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.transfer-line .transfer-scope > div {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  background: #eceeef;
+  border-radius: 7px;
+}
+.transfer-line .transfer-scope button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  flex: 1;
+  border: 0;
+  border-radius: 5px;
+  color: #4c535a;
+  background: transparent;
+  padding: 3px 7px;
+}
+.transfer-line .transfer-scope button:enabled:hover { background: #dfe2e4; }
+.transfer-line .transfer-scope button[aria-pressed=true] { background: #34373a; color: white; }
+.transfer-line .transfer-scope button:disabled { opacity: .45; }
+
+/* The footer stays clear of the scrollable form at all panel sizes. */
+.transfer-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 7px;
+}
+.transfer-line .transfer-scope { flex: 1; max-width: 432px; margin: 0; display: grid; gap: 9px; }
+.transfer-line .transfer-scope button { min-height: 26px; font-size: 11px; font-weight: 600; }
+.transfer-line .transfer-scope button:last-child { flex: 1.4; }
+.transfer-line .transfer-options > summary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 2px 5px;
+  font-size: 12px;
+  border-radius: 4px;
+  color: #474d53;
+  cursor: pointer;
+  list-style: none;
+}
+.transfer-line .transfer-options[open] > summary, .transfer-line .transfer-options > summary:hover { background: #e5e7e8; }
+.transfer-menu .save-status-button { justify-content: flex-start; font-size: 11px; padding: 7px 9px; border-top: 1px solid var(--line); }
+.draft-status { font-size: 11px; color: #803c1c; }
+.draft-status:has([data-state=saved]), .draft-status:not(:has([data-state=error])) button { display: none; }
+/* Don't move the field being edited on every autosave. Keep errors in view. */
+.draft-status:has([data-state=saving]) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.embedded .case-inputs {
+  --tool-height: 30px;
+  margin: 3px 0 0;
+  padding-bottom: 3px;
+}
+.embedded .case-inputs .data-import .button, .embedded .case-inputs .patient-details > summary,
+.embedded .case-inputs .field-visibility {
+  padding-inline: 1px;
+  gap: 4px;
+  font-size: 11px;
+}
+.embedded .measurement-table { font-size: 12px; margin-bottom: 4px; }
+.embedded .measurement-table th, .embedded .measurement-table td { padding-block: 1.5px; }
+.embedded .measurement-table th:first-child { width: 30%; }
+.embedded .measurement-table thead th { height: 27px; font-size: 13px; }
+.embedded .measurement-table thead span, .embedded .measurement-table thead th:first-child { font-size: 11px; }
+.embedded .measurement-table input { min-height: 25px; padding: 2px 4px; font-size: 13px; }
+.embedded .measurement-table input::placeholder { font-size: 11px; }
+@media(max-height: 535px) and (pointer: fine) {
+  .embedded .measurement-table.core-fields { margin-bottom: 0; }
+  .embedded .measurement-table.core-fields th, .embedded .measurement-table.core-fields td { padding-block: 1px; }
+  .embedded .measurement-table.core-fields thead th { height: 26px; }
+  .embedded .measurement-table.core-fields input { min-height: 24px; }
+  .embedded .measurement-options .eye-options > summary { min-height: 27px; }
+}
+.embedded .transfer-line .transfer-scope {
+  grid-template-columns: 54px minmax(0,1fr);
+  gap: 5px;
+}
+.embedded .transfer-line .transfer-scope > span,
+.embedded .transfer-line .transfer-options > summary { font-size: 11px; }
+.embedded .transfer-line { gap: 6px; margin-bottom: 5px; }
+.embedded .transfer-line .transfer-scope button { padding-inline: 3px; }
+.embedded .transfer-line .transfer-options > summary { padding-inline: 1px; }
+.embedded .compact-panel .footer-buttons .button { padding-inline: 4px; min-height: 34px; font-size: 11px; gap: 4px; }
+.embedded .compact-panel .footer-buttons .button:last-child { flex: 1.3; }
+@media(max-width:330px) {
+  .case-inputs .file-options > summary svg:first-child, .embedded:lang(en) .case-inputs .patient-details > summary > svg, .embedded:lang(en) .transfer-options > summary > svg { display: none; }
+}
+@media(max-width:290px) {
+  .case-inputs .button > svg, .case-inputs .patient-details > summary > svg, .transfer-options > summary > svg { display: none; }
+}
+@media(pointer:coarse) {
+  .embedded .case-inputs, .case-inputs { --tool-height: 36px; }
+  .transfer-line .transfer-scope button, .embedded .measurement-table input, .measurement-table input { min-height: 36px; }
+}

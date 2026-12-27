@@ -102,6 +102,17 @@ test('batch append preserves existing history and skips only exact source duplic
   assert.deepEqual(unchanged.library,second.library);
 });
 
+test('filing a repeated source retains edited patient fields and maps exact duplicates to the correct snapshot',async()=>{
+  const f=fixture(),edited=batchMeasurement();
+  edited.data.patient.age='66';
+  const result=await f.store.importMeasurements({measurements:[batchMeasurement(),edited,batchMeasurement()],expectedLibraryRevision:0});
+  const [original,modified]=result.library.patients[0].measurements;
+  assert.equal(result.importedCount,2);
+  assert.equal(result.skippedDuplicateCount,1);
+  assert.equal(modified.patient.age,'66');
+  assert.deepEqual(result.measurementIds,[original.id,modified.id,original.id]);
+});
+
 test('batch identity and revision checks reject conflicting, ambiguous or stale requests atomically',async()=>{
   const f=fixture(),created=await f.store.createPatient({patientId:'0007'}),atRevision=created.library.revision;
   const params={patientId:created.patient.id,expectedLibraryRevision:atRevision,measurements:[batchMeasurement()]};

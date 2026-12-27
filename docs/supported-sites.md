@@ -29,7 +29,7 @@ Biometry-Clip currently registers **15 calculator entry pages**. The URLs and ey
 - ESCRS combined switches are treated as mode controls, not numeric measurements. Post-LVC subtype and remaining original-site selections still require review. A compatible default biometer can drive Argos-specific controls; IOLMaster 700 is the default instrument preference.
 - Toric SIA and incision defaults apply only to missing applicable data. The preferred cylinder display is `−ve` where supported. Conventional K, total K and posterior K are separate values.
 - LVC defaults do not turn a measured normal eye into a myopic-LVC eye. Explicit No LVC, Myopic, Hyperopic and RK states are mapped separately. Historical unknown values require review.
-- **PEARL-DGS Toric:** first complete the spherical IOL calculation on the original site, select an **IOL Power**, then enter Toric calculation. The extension reminds the user when this prerequisite is missing; it does not run the calculation automatically.
+- **PEARL-DGS Toric** inherits the patient and eye from a spherical calculation. Complete that calculation on the site, select an **IOL Power**, then enter Toric calculation. When identifier transfer is enabled and both IDs are present, a mismatch with the inherited patient ID blocks preview and paste. Check the patient and eye on the original site before continuing.
 - **TECNIS:** Planned SE IOL Power is distinct from Target, implanted IOL power and fellow-eye IOL power. They are never substituted for one another.
 - Lens selection requires a supported unambiguous model/family mapping. Constants are site-specific and excluded from ordinary paste by default. [Lens transfer reference](lens-transfer.md).
 
@@ -37,6 +37,26 @@ Terms, login, CAPTCHA and original-site calculation actions remain on the websit
 
 ## What has been validated
 
+### Cross-window transfer check on 2026-12-26
+
+In isolated Chromium 149 profiles running the built extension, PEARL-DGS Regular, Complex and Second Eye passed 12 live transfers. Each form received two synthetic VGHKS-bot reports through the panel, once across tabs in a single window and once across separate windows. The first transfer used the expanded panel after a manual OD edit. The second used the compact panel after switching patients. Regular received both eyes. Complex and Second Eye received OD followed by OS. The combined Patient ID / Name, eye controls or bilateral groups, AL, K1, K2 and ACD matched the expected values on readback.
+
+On these three forms the expanded panel reserves space at the edge. Narrower layouts can stack the two eye sections. Collapsing or closing restores the site's layout. Across seven viewport sizes from 1024 × 768 to 1920 × 1080, the expanded and compact panel bounds did not intersect the tested form controls or labels at the default position. Scrolling, manual placement and other form modes can change that result.
+
+### Follow-up in desktop Chrome
+
+The other 12 entries received two synthetic cases each using an independent QA installation. The workbench targeted Barrett Universal II in a different tab of the same window and the other 11 calculators in a second window. The cases had distinct IDs with leading zeros and different measurements for each eye. Names and initials were left unset to test the ID fallback. Site readback matched the selected patient and eye for all 24 transfers.
+
+- Barrett Universal II, Barrett True-K, ESCRS, Cooke K6 and Kane received both eyes. AL and K1 matched on both sides, including a manual edit to the first patient's OD AL.
+- Barrett Toric, Barrett True-K Toric, Barrett Rx / Exchange, EVO, EVO Toric and TECNIS Toric received the first patient's OD followed by the second patient's OS. The eye and AL matched. Rx uses pre- and postoperative K inputs, so ordinary K1 was excluded from its check.
+- Two synthetic spherical calculations enabled PEARL-DGS Toric. The inherited ID and eye matched each time. K1 axis, SIA and incision axis were checked without submitting a Toric calculation. A separate mismatch check blocked paste and left those three values unchanged. Switching back to the matching patient allowed paste.
+
+At the default dock, neither expanded nor compact panel bounds overlapped the tested visible form controls and labels on the 12 pages at 1701 × 927, 1280 × 775 and 1024 × 768 CSS pixels (2126 × 1159, 1600 × 969 and 1280 × 960 on ESCRS at 80% zoom). The narrow checks include fixes for compact placement on Kane and the animated ESCRS page margins. Some Barrett tables require horizontal scrolling inside the form. At the narrowest width, focusing the Rx patient ID scrolled the field into view beside the panel.
+
+The embedded panel content did not load in the debugger-controlled tabs, so these checks measured the outer shell and used the workbench for transfers. A separate regular Chrome tab on Barrett Universal II verified compact paste, selecting a different patient without changing the site, and explicitly pasting again. These checks cover the observed layouts and representative inputs. Other scroll positions, modes and clinical calculation results were outside their scope.
+
+The separate offline suite in [identity-sites.test.js](../tests/identity-sites.test.js) covers the 14 entries that expose identity and AL inputs, including separate name and initials fields. It uses synthetic HTML fixtures.
+
 See [result capture evidence](calculation-results.md#adapter-verification) for the separate output adapters.
 
-Automated adapter tests cover synthetic field mapping, eye groups, mode controls and units. Historical live-site checks and user acceptance results are recorded separately in the [documentation archive](README.md#research-and-validation-archive). The installed-extension IOLMaster 700 tests validate report import/review; they do not establish a fresh successful cross-tab run across all 15 calculators.
+Automated adapter tests cover synthetic field mapping, eye groups, mode controls and units. Historical live-site checks and user acceptance results are recorded separately in the [documentation archive](README.md#research-and-validation-archive). The installed-extension IOLMaster 700 tests cover report import and review.

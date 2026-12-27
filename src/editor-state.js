@@ -47,7 +47,9 @@ export function createEditor(api, { onChange=()=>{}, onStatus=()=>{}, onError=()
     if(changedCase){pending.clear();inFlight=new Map();clearTimeout(timer);error='';}
     const before=JSON.stringify(data);
     latest={...record,data:cleanCase(record.data)};
-    if(!ready){eye=latest.data.activeEye;ready=true;}
+    // Preserve a panel's own eye while the same case is edited elsewhere.
+    // Opening another measurement starts on that measurement's active eye.
+    if(!ready || changedCase){eye=latest.data.activeEye;ready=true;}
     data=overlay(latest.data,inFlight,pending);data.activeEye=eye;
     if(changedCase || before!==JSON.stringify(data)){version++;onChange({source:changedCase?'reset':source,changedCase});}
     status();
@@ -114,6 +116,8 @@ export function createEditor(api, { onChange=()=>{}, onStatus=()=>{}, onError=()
   function setEye(value){if(!['OD','OS'].includes(value)||value===eye)return;eye=value;data.activeEye=eye;version++;onChange({source:'eye',changedCase:false});}
   function dispose(){clearTimeout(timer);unsubscribe();}
   return {init,edit,flush,flushOnExit,clear,setEye,dispose,accept,
+    get importId(){return latest.importId ?? null;},
+    get recentMeasurements(){return structuredClone(latest.recentMeasurements ?? []);},
     get data(){return structuredClone(data);},get eye(){return eye;},get token(){return latest.caseToken;},get revision(){return latest.revision;},get selection(){return structuredClone(latest.selection || null);},get guard(){return `${latest.caseToken}:${version}`;},get dirty(){return pending.size>0||!!running;},
   };
 }

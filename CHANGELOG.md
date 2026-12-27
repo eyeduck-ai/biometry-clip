@@ -2,6 +2,14 @@
 
 Current user documentation is maintained in the [documentation index](docs/README.md). The [consolidated validation evidence](docs/validation-evidence.md) preserves each check's version and scope; it is not a cumulative claim that every website or report was retested for each release.
 
+## Unreleased
+
+- Edit OD and OS side by side in **Data** and select the eye to paste independently. Show the patient ID, exam date and paste action in the collapsed panel. [Transfer workflow](docs/user-guide.md#cross-site-measurements)
+- Import JSON, images and PDFs from one menu. Structured single measurements open directly, while images and PDF pages retain field review. Remove page screenshots and the `activeTab` permission. [Import formats](docs/parser-exchange.md)
+- Keep imports and their edits for the Chrome session. Use the patient bar to switch exams across tabs and windows, then **Manage** to save selected exams to a patient. Saved records require an explicit update.
+- Link captured results to temporary or saved exams and carry those links over when filing. Compare confirmed predictions by formula, IOL power and exam date alongside the original measurements and calculated Kavg. [Compare exams](docs/calculation-results.md#compare-exams)
+- Open **Compare exams** in **Target summary**. Select a power or formula to inspect the full series. Only detailed comparisons shade each formula's nearest SE, including ties. [Target comparison](docs/calculation-results.md#compare-se-with-the-target)
+
 ## 0.5.4
 
 - Save selected reports from a VGHKS-bot export as independent measurements for one patient. Review each report, choose a destination, and load the saved measurements individually. [Parser exchange](docs/parser-exchange.md)

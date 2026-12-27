@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {JSDOM} from 'jsdom';
-import {siteBridge} from '../src/bridge.js';
+import {bridgeArguments,siteBridge} from '../src/bridge.js';
 import {OTHER_SITES} from '../src/adapters/other-sites.js';
 import {emptyCase} from '../src/model.js';
+import {translate} from '../src/i18n.js';
 
 // The public DGS Complex/Second templates bind .switch-eye to inputs.side:
 // true renders OD; false renders OS. The website's watcher restores that
@@ -77,6 +78,67 @@ test('DGS Toric identifies the calculated eye from its exact header without a sw
   const wrong=siteBridge('read',p,source('OD'),{eyeConfirmed:true});
   assert.match(wrong.error,/OS/);assert.deepEqual(wrong.rows,[]);
   assert.ok(siteBridge('select-eye',p,source('OD')).error);
+});
+
+function toricPatientFixture(t){
+  fixture(t,'<section class="iol-right-v-sheet"><h2>OD</h2></section><label for="patient">Patient ID / Name</label><input id="patient" readonly value="00123"><label for="sia">SIA (D)</label><input id="sia" value="0.05">','/toric');
+  const data=source('OD'),p=profile('solver-toric');
+  data.patient.patientId='00123';
+  data.eyes.OD.sia='0.10';
+  const run=(action,options={})=>siteBridge(...bridgeArguments(action,p,data,{includeIdentifiers:true,...options}));
+  return {data,run,patient:document.querySelector('#patient'),sia:document.querySelector('#sia')};
+}
+
+test('DGS Toric fills the matching patient without copying or writing the inherited ID',t=>{
+  const {run,patient,sia}=toricPatientFixture(t);
+  const preview=run('preview'),applied=run('apply',{expected:preview.rows});
+  assert.equal(applied.rows.find(row=>row.key==='sia').status,'filled');
+  assert.equal(sia.value,'0.10');
+  assert.equal(patient.value,'00123');
+  assert.equal(patient.readOnly,true);
+  for(const result of [run('inspect'),run('read'),preview,applied]){
+    assert.doesNotMatch(JSON.stringify(result),/00123|patientId|Patient ID/);
+  }
+});
+
+test('DGS Toric rejects switching to a different patient, including IDs differing only in leading zeros',t=>{
+  const {data,run,sia}=toricPatientFixture(t);
+  data.patient.patientId='123';
+  const preview=run('preview');
+  assert.match(preview.error,/病人 ID 不符.*原站切換病人/);
+  assert.match(translate(preview.error,'en'),/patient ID mismatch.*Switch patients/);
+  assert.doesNotMatch(JSON.stringify(preview),/123/);
+  assert.deepEqual(preview.rows,[]);
+  assert.equal(sia.value,'0.05');
+});
+
+test('DGS Toric rechecks the inherited patient before applying an earlier preview',t=>{
+  const {run,patient,sia}=toricPatientFixture(t);
+  const preview=run('preview');
+  assert.equal(preview.rows.find(row=>row.key==='sia').status,'ready');
+  patient.value='QA-CHANGED';
+  const applied=run('apply',{expected:preview.rows});
+  assert.match(applied.error,/病人 ID 不符/);
+  assert.deepEqual(applied.rows,[]);
+  assert.doesNotMatch(JSON.stringify(applied),/00123|QA-CHANGED/);
+  assert.equal(patient.value,'QA-CHANGED');
+  assert.equal(sia.value,'0.05');
+});
+
+test('DGS Toric keeps the existing transfer when either ID is blank or identifiers are excluded',t=>{
+  const {data,run,patient,sia}=toricPatientFixture(t);
+  for(const [sourceId,targetId,includeIdentifiers] of [['00123',' ',true],['','QA-B',true],['00123','QA-B',false]]){
+    sia.value='0.05';
+    patient.value=targetId;
+    data.patient.patientId=sourceId;
+    data.patient.name='SYNTHETIC';
+    const preview=run('preview',{includeIdentifiers});
+    const applied=run('apply',{includeIdentifiers,expected:preview.rows});
+    assert.equal(applied.rows.find(row=>row.key==='sia').status,'filled');
+    assert.equal(patient.value,targetId);
+    assert.equal(sia.value,'0.10');
+    assert.doesNotMatch(JSON.stringify([preview,applied]),/00123|QA-B|SYNTHETIC/);
+  }
 });
 
 test('DGS Toric ignores hidden or contradictory calculated-eye indicators',t=>{

@@ -1,3 +1,16 @@
+// Project only the data needed for a calculator operation. Reports and
+// preferences (including the default surgeon name) stay inside the extension.
+export function bridgeArguments(action, profile, data, options = {}) {
+  const {report, ...source} = data;
+  const {transferDefaults, ...request} = options;
+  request.identityFallbacks ??= transferDefaults?.identityFallbacks ?? true;
+  if (request.includeIdentifiers !== true || !['preview', 'apply'].includes(action)) {
+    const {age, gender} = data.patient || {};
+    source.patient = {age, gender};
+  }
+  return [action, profile, source, request];
+}
+
 // Self-contained: Chrome serializes this function into an isolated content-script world.
 export function siteBridge(action, profile, data, options = {}) {
   const requestedEye=options.eye || data.activeEye;
@@ -62,6 +75,15 @@ export function siteBridge(action, profile, data, options = {}) {
     const required=nodes.length===1&&(definition.messages||[]).every(message=>normalize(nodes[0].textContent).includes(normalize(message)));
     result.prerequisite={status:required?'required':'ready',entrySiteId:definition.entrySiteId,message:required?'請先完成球面 IOL 計算、選擇 IOL Power，再進入 Toric。':''};
     if(required&&action!=='inspect')return {...result,error:result.prerequisite.message};
+  }
+  // Compare the inherited patient locally on both passes. Keep this control
+  // out of the field list so its value is never copied, returned or written.
+  if(profile.lockedPatientId&&options.includeIdentifiers===true&&['preview','apply'].includes(action)){
+    const sourceId=String(data.patient?.patientId??'').trim();
+    if(sourceId){
+      const siteId=String(find(profile.lockedPatientId,true).node?.value??'').trim();
+      if(siteId&&siteId!==sourceId)return {...result,error:'DGS Toric 病人 ID 不符，請先回原站切換病人。'};
+    }
   }
   if(profile.eyeMode==='single'){
     const choices=Object.fromEntries(['OD','OS'].map(eye=>[eye,[...new Set((profile.eyeSelectors?.[eye]||[]).flatMap(selector=>queryChoices(selector,true)))]]));
@@ -209,12 +231,19 @@ export function siteBridge(action, profile, data, options = {}) {
     return result;
   }
   function outputEye(field){return field.eye || (requestedEye==='OU'?(field.key.startsWith('patient.')?'patient':'shared'):requestedEye);}
+  const identityPresent = value => value != null && String(value).trim() !== '';
   function sourceValue(field){
     if(field.key.startsWith('patient.')){
       const key=field.key.slice(8),value=data.patient?.[key];
-      if(hasValue(value)||options.identityFallbacks===false||!(profile.requiredIdentity||[]).includes(field.key))return value;
-      const aliases={initials:['patientId','name'],patientId:['name','initials'],name:['patientId','initials'],surgeonName:['surgeonId'],surgeonId:['surgeonName']};
-      return (aliases[key]||[]).map(alias=>data.patient?.[alias]).find(hasValue);
+      if(action==='read')return undefined;
+      if(identityPresent(value))return value;
+      if(options.identityFallbacks===false)return undefined;
+      // Patient IDs are opaque strings. Use the complete ID, including leading
+      // zeros, for a missing name or initials even on optional site fields.
+      if((key==='name'||key==='initials')&&identityPresent(data.patient?.patientId))return data.patient.patientId;
+      if(!profile.requiredIdentity?.includes(field.key))return undefined;
+      const aliases={initials:['name'],patientId:['name','initials'],name:['initials'],surgeonName:['surgeonId'],surgeonId:['surgeonName']};
+      return (aliases[key]||[]).map(alias=>data.patient?.[alias]).find(identityPresent);
     }
     if(field.eye)return data.eyes[field.eye]?.[field.key];
     if(requestedEye!=='OU')return data.eyes[requestedEye]?.[field.key];
@@ -390,7 +419,7 @@ export function siteBridge(action, profile, data, options = {}) {
   for(const field of profile.fields || []){
     if(field.eye && !selectedEyes.includes(field.eye))continue;
     if(action!=='read'&&field.readOnlyValue===true)continue;
-    if(['patient.initials','patient.name','patient.patientId','patient.surgeonName','patient.surgeonId'].includes(field.key) && !options.includeIdentifiers && !(action!=='read'&&options.identityFallbacks!==false&&(profile.requiredIdentity||[]).includes(field.key)))continue;
+    if(['patient.initials','patient.name','patient.patientId','patient.surgeonName','patient.surgeonId'].includes(field.key) && options.includeIdentifiers!==true)continue;
     if(action!=='read'&&isConstant(field.key)&&!options.includeConstants)continue;
     if(action!=='read' && field.mode==='toric' && !(field.eye?data.eyes[field.eye]?.toric:selectedEyes.some(eye=>data.eyes[eye]?.toric)))continue;
     let value=sourceValue(field);const eye=outputEye(field);

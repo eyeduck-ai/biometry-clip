@@ -80,12 +80,8 @@ function displayEntry(entry){
   return [clean(entry.manufacturer),name,code&&code!==name?code:'',entry.kind==='model'?'':entry.kind==='group'?'群組':'系列'].filter(Boolean).join(' · ');
 }
 
-/** Native compact controls only; the app owns state, focus and change events. */
-export function lensMarkup({eye='OD',data={},catalog,inventory,search='',open}={}){
-  checkEye(eye);
-  const current=data?.eyes?.[eye]||data||{},currentId=currentLensId(clean(current.iolCatalogId)),query=clean(search).normalize('NFKC').toLocaleLowerCase();
-  const all=entries(catalog),found=all.filter(entry=>!query||[entry.manufacturer,entry.name,entry.modelCode,...(entry.aliases||[]).map(a=>a.label)].some(value=>clean(value).normalize('NFKC').toLocaleLowerCase().includes(query)))
-    .map((entry,index)=>({entry,index})).sort((a,b)=>(a.entry.kind==='model'?0:1)-(b.entry.kind==='model'?0:1)||a.index-b.index).map(item=>item.entry);
+function eyeLensMarkup(eye,current={},all,found,inventory){
+  const currentId=currentLensId(clean(current.iolCatalogId));
   let shown=found.slice(0,100);
   const currentEntry=all.find(entry=>entry.id===currentId);
   if(currentEntry&&!shown.some(entry=>entry.id===currentId))shown=[currentEntry,...shown.slice(0,99)];
@@ -95,14 +91,35 @@ export function lensMarkup({eye='OD',data={},catalog,inventory,search='',open}={
     const label=[snapshot.eye==='shared'||!snapshot.eye?'共用':snapshot.eye,roleLabel(snapshot.role),snapshot.siteId,snapshot.formula,snapshot.manufacturer,snapshot.selected.label].filter(Boolean).join(' · ');
     return `<option value="${index}">${esc(label)}</option>`;
   }).join('');
-  const count=found.length>100?`顯示前 100 項，共 ${found.length} 項`:`${found.length} 項`;
   const selectedIdentity=clean(current.iolSourceLabel)||(currentEntry?displayEntry(currentEntry):'')||clean(current.iolSourceValue);
-  const selectedLabel=selectedIdentity||(currentId?'已選擇晶體':'尚未選擇');
-  return `<details class="extra" id="lens-section"${(open??!!query)?' open':''}><summary><span>水晶體</span> · <span${selectedIdentity?' data-i18n-skip':''}>${esc(selectedLabel)}</span><span>${icon('chevron',13)}</span></summary>
+  const identity=selectedIdentity||currentId;
+  const summary=identity?`<span class="lens-choice"><b>${eye}</b><span data-i18n-skip>${esc(identity)}</span></span>`:'';
+  const controls=`<div role="group" class="lens-eye" aria-labelledby="lens-eye-${eye}">
+    <div class="lens-eye-heading">
+      <strong id="lens-eye-${eye}">${eye==='OD'?'OD 右眼':'OS 左眼'}</strong>
+      <button type="button" class="text-button" data-action="clear-lens" data-side="${eye}" aria-labelledby="lens-eye-${eye} lens-clear-${eye}"${identity?'':' hidden'}><span id="lens-clear-${eye}">清除晶體選擇</span></button>
+    </div>
+    <label class="field" for="lens-picker-${eye}"><span id="lens-catalog-${eye}">晶體對照目錄</span>
+      <select id="lens-picker-${eye}" data-side="${eye}" aria-labelledby="lens-eye-${eye} lens-catalog-${eye}"><option value=""${currentId?'':' selected'}>選擇晶體</option>${missing}${options}</select>
+    </label>
+    <label class="field" for="lens-source-picker-${eye}"${sourceOptions?'':' hidden'}><span id="lens-source-${eye}">本頁已選晶體</span>
+      <select id="lens-source-picker-${eye}" data-side="${eye}" aria-labelledby="lens-eye-${eye} lens-source-${eye}"${sourceOptions?'':' disabled'}><option value="" selected>選擇來源與用途</option>${sourceOptions}</select>
+    </label>
+  </div>`;
+  return {summary,controls};
+}
+
+/** One catalog search, with independent selections and site sources for each eye. */
+export function lensMarkup({data={},catalog,inventory,search='',open}={}){
+  const query=clean(search).normalize('NFKC').toLocaleLowerCase();
+  const all=entries(catalog),found=all.filter(entry=>!query||[entry.manufacturer,entry.name,entry.modelCode,...(entry.aliases||[]).map(a=>a.label)].some(value=>clean(value).normalize('NFKC').toLocaleLowerCase().includes(query)))
+    .map((entry,index)=>({entry,index})).sort((a,b)=>(a.entry.kind==='model'?0:1)-(b.entry.kind==='model'?0:1)||a.index-b.index).map(item=>item.entry);
+  const count=found.length>100?`顯示前 100 項，共 ${found.length} 項`:`${found.length} 項`;
+  const eyes=['OD','OS'].map(eye=>eyeLensMarkup(eye,data?.eyes?.[eye]||{},all,found,inventory));
+  const summary=eyes.map(side=>side.summary).join('')||'<span>尚未選擇</span>';
+  return `<details class="extra" id="lens-section"${(open??!!query)?' open':''}><summary><span>水晶體</span><span class="lens-choices">${summary}</span>${icon('chevron',13)}</summary>
     <label class="field" for="lens-search"><span>查詢晶體 <small data-lens-count>${esc(count)}</small></span><input id="lens-search" type="search" value="${esc(search)}" placeholder="廠牌、名稱或型號" autocomplete="off"></label>
-    <label class="field" for="lens-picker"><span>晶體對照目錄</span><select id="lens-picker"><option value=""${currentId?'':' selected'}>選擇晶體</option>${missing}${options}</select></label>
-    <label class="field" for="lens-source-picker"><span>本頁已選晶體</span><select id="lens-source-picker"${sourceOptions?'':' disabled'}><option value="" selected>${sourceOptions?'選擇來源與用途':'先複製網站或收集本頁晶體'}</option>${sourceOptions}</select></label>
-    <button type="button" class="text-button" data-action="clear-lens">清除晶體選擇</button></details>`;
+    <div class="lens-controls">${eyes.map(side=>side.controls).join('')}</div></details>`;
 }
 
 /** Refresh results without replacing the active search node or its IME session. */
@@ -110,14 +127,18 @@ export function updateLensControls(section,options){
   if(!section)return;
   const template=section.ownerDocument.createElement('template');
   template.innerHTML=lensMarkup(options);
-  for(const id of ['lens-picker','lens-source-picker']){
-    const current=section.querySelector(`#${id}`),next=template.content.querySelector(`#${id}`);
-    if(current&&next){
+  for(const next of template.content.querySelectorAll('select')){
+    const current=section.querySelector(`#${next.id}`);
+    if(current){
       // Removing each option can make its source select auto-select the next
       // row. Retain the intended choice before moving nodes, then restore it.
       const selectedValue=next.value;
       current.replaceChildren(...next.childNodes);current.value=selectedValue;current.disabled=next.disabled;
+      current.closest('label').hidden=next.closest('label').hidden;
     }
+  }
+  for(const next of template.content.querySelectorAll('[data-action="clear-lens"]')){
+    section.querySelector(`[data-action="clear-lens"][data-side="${next.dataset.side}"]`).hidden=next.hidden;
   }
   const count=section.querySelector('[data-lens-count]'),nextCount=template.content.querySelector('[data-lens-count]');
   if(count&&nextCount)count.textContent=nextCount.textContent;

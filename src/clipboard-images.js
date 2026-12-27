@@ -53,7 +53,7 @@ function textControl(node){
 }
 
 /** Bind once to the extension document; route/busy state stays with the caller. */
-export function bindImagePaste(target,{isEnabled=()=>true,onImages=()=>{},onError=()=>{}}={}){
+export function bindImagePaste(target,{isEnabled=()=>true,onImages=()=>{},onJson,onError=()=>{}}={}){
   const doc=target.nodeType===9?target:target.ownerDocument;
   const report=event=>{try{onError(failure(),event);}catch{/* Feedback must not interfere with ordinary paste. */}};
   const listener=event=>{
@@ -63,7 +63,15 @@ export function bindImagePaste(target,{isEnabled=()=>true,onImages=()=>{},onErro
       const path=typeof event.composedPath==='function'?event.composedPath():[];
       if([...path,event.target,doc?.activeElement].some(textControl))return;
       const images=imagesFromClipboard(event.clipboardData);
-      if(!images.length)return;
+      if(!images.length){
+        // Read only the user's paste event, never poll the system clipboard.
+        if(!onJson)return;
+        const text=event.clipboardData?.getData?.('text/plain');
+        if(typeof text!=='string'||!/^\s*\{/.test(text))return;
+        event.preventDefault();
+        Promise.resolve(onJson(text)).catch(onError);
+        return;
+      }
       event.preventDefault();
       Promise.resolve(onImages(images,event)).catch(()=>report(event));
     }catch{report(event);}

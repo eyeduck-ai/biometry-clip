@@ -111,11 +111,17 @@ test('Solver Toric only fills its editable Toric fields and preserves spherical 
 test('every supported host can receive the packaged floating panel without wildcard extension access',async()=>{
   const manifest=JSON.parse(await readFile(new URL('../public/manifest.json',import.meta.url),'utf8'));
   const panel=manifest.web_accessible_resources.find(rule=>rule.resources.includes('index.html'));
+  // Chrome checks a nested sandbox against the top-level calculator's origin.
+  const sandbox='src/ocr/sandbox.html';
+  assert.ok(manifest.sandbox.pages.includes(sandbox));
+  assert.deepEqual(manifest.web_accessible_resources.filter(rule=>rule.resources.includes(sandbox)),[panel]);
+  assert.deepEqual([...panel.matches].sort(),[...manifest.host_permissions].sort());
   for(const site of SITES){
     const permission=`${new URL(site.url).origin}/*`;
     assert.ok(manifest.host_permissions.includes(permission),`${site.id}: host permission`);
     assert.ok(panel.matches.includes(permission),`${site.id}: packaged panel access`);
   }
   assert.equal(manifest.host_permissions.includes('https://*/*'),false);
+  assert.equal(manifest.permissions.includes('activeTab'),false);
   assert.equal(panel.extension_ids,undefined);
 });

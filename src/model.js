@@ -48,14 +48,18 @@ export function cleanCase(input) {
   if (input.report != null) result.report = cleanParserReport(input.report);
   return result;
 }
+export function measurementError(key, value) {
+  if (value == null || value === '') return '';
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(String(value)) || !Number.isFinite(Number(value))) return '請輸入數值。';
+  if (/Axis$/.test(key) && (Number(value) < 0 || Number(value) > (key === 'incisionAxis' ? 360 : 180))) return '軸向必須介於 0–' + (key === 'incisionAxis' ? 360 : 180) + '°。';
+  if (['al','acd','lt','cct','wtw','k1','k2','tk1','tk2'].includes(key) && Number(value) <= 0) return '數值必須大於 0。';
+  return '';
+}
 export function validateCase(data) {
   const errors = [];
   for (const eye of ['OD','OS']) for (const key of NUMERIC_FIELDS) {
-    const value = data.eyes[eye]?.[key];
-    if (value == null || value === '') continue;
-    if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(String(value)) || !Number.isFinite(Number(value))) errors.push(`${eye} ${fieldLabel(key)}：請輸入數值。`);
-    else if (/Axis$/.test(key) && (Number(value) < 0 || Number(value) > (key === 'incisionAxis' ? 360 : 180))) errors.push(`${eye} ${fieldLabel(key)}：軸向必須介於 0–${key === 'incisionAxis' ? 360 : 180}°。`);
-    else if (['al','acd','lt','cct','wtw','k1','k2','tk1','tk2'].includes(key) && Number(value) <= 0) errors.push(`${eye} ${fieldLabel(key)}：數值必須大於 0。`);
+    const error = measurementError(key, data.eyes[eye]?.[key]);
+    if (error) errors.push(`${eye} ${fieldLabel(key)}：${error}`);
   }
   return errors;
 }
